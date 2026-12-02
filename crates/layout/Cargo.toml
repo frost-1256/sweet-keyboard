@@ -1,0 +1,8 @@
+[package]
+name = "sweet-keyboard-layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Key pages, geometry, touch handling and key output of Sweet Keyboard"
+
+[dependencies]

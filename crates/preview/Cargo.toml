@@ -1,0 +1,16 @@
+[package]
+name = "sweet-keyboard-preview"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shows Sweet Keyboard in a normal window, for checking the look on any platform"
+publish = false
+
+[dependencies]
+sweet-keyboard-layout.workspace = true
+sweet-keyboard-view.workspace = true
+eframe.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { workspace = true, features = ["wayland", "x11"] }
