@@ -20,6 +20,7 @@ sweet-keyboard-fcitx.workspace = true
 egui.workspace = true
 smithay-client-toolkit = { version = "0.20", default-features = false, features = ["calloop"] }
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 # The `vtap` example taps the screen through a virtual pointer, for
 # end-to-end checks in a headless compositor.

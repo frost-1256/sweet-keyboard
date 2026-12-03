@@ -8,6 +8,8 @@
 
 mod config;
 #[cfg(target_os = "linux")]
+mod portal;
+#[cfg(target_os = "linux")]
 mod vkbd;
 #[cfg(target_os = "linux")]
 mod wayland;

@@ -3,10 +3,13 @@
 //! `wl_shm` buffers. It redraws only when something changed.
 
 use std::error::Error;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use crate::config::{LayoutMode, Settings};
+use crate::portal::PortalKeyboard;
 use crate::vkbd::{self, VirtualKeyboard};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
@@ -64,9 +67,12 @@ struct App {
     /// For shortcuts (keys with Ctrl, Alt, Super), which Fcitx5 would strip.
     vk_manager: Option<ZwpVirtualKeyboardManagerV1>,
     vk: Option<VirtualKeyboard>,
+    /// Fallback shortcut sender via XDG Desktop Portal when the compositor
+    /// does not expose `zwp_virtual_keyboard_manager_v1` (e.g. KDE Plasma).
+    portal: Option<PortalKeyboard>,
     /// Until this time (ms) a Hide from Fcitx5 follows our own shortcut
     /// key, which it took for a physical key press: stay shown.
-    direct_until: u64,
+    direct_until: Arc<AtomicU64>,
     qh: QueueHandle<App>,
     pool: Option<SlotPool>,
     layer: Option<LayerSurface>,
@@ -135,7 +141,8 @@ pub fn run(options: Settings) -> Result<(), Box<dyn Error>> {
         shm: Shm::bind(&globals, &qh)?,
         vk_manager: globals.bind(&qh, 1..=1, ()).ok(),
         vk: None,
-        direct_until: 0,
+        portal: None,
+        direct_until: Arc::new(AtomicU64::new(0)),
         qh: qh.clone(),
         pool: None,
         layer: None,
@@ -216,7 +223,7 @@ impl App {
             debug!("notification {n:?}");
             match n {
                 Notification::Show => self.show(),
-                Notification::Hide if self.now() < self.direct_until => {
+                Notification::Hide if self.now() < self.direct_until.load(Ordering::Relaxed) => {
                     debug!("keeping the keyboard after a shortcut");
                     self.client.send(Command::Show);
                 }
@@ -288,8 +295,9 @@ impl App {
         }
     }
 
-    /// Sends a shortcut through the virtual keyboard. False when the
-    /// compositor has none (then Fcitx5 sends it, without its modifiers).
+    /// Sends a shortcut through the virtual keyboard, or falls back to the
+    /// XDG Desktop Portal `RemoteDesktop` interface when the compositor does
+    /// not expose `zwp_virtual_keyboard_manager_v1` (such as KDE Plasma).
     fn send_direct(&mut self, keysym: u32, state: u32) -> bool {
         if self.vk.is_none()
             && let (Some(manager), Some(seat)) =
@@ -300,9 +308,19 @@ impl App {
                 Err(e) => eprintln!("sweet-keyboard: cannot set up the virtual keyboard: {e}"),
             }
         }
-        let sent = self.vk.as_ref().is_some_and(|vk| vk.send(keysym, state));
+        let sent = if let Some(vk) = self.vk.as_ref() {
+            vk.send(keysym, state)
+        } else {
+            let start = self.start;
+            let direct_until = Arc::clone(&self.direct_until);
+            let portal = self
+                .portal
+                .get_or_insert_with(|| PortalKeyboard::start(start, direct_until));
+            portal.send(keysym, state)
+        };
         if sent {
-            self.direct_until = self.now() + 500;
+            self.direct_until
+                .fetch_max(self.now() + 500, Ordering::Relaxed);
         }
         debug!("direct key {keysym:#x} state {state:#x}: {sent}");
         sent

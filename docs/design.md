@@ -79,9 +79,11 @@ Fcitx5 側の `virtualkeyboard` UI アドオン（`UIType=OnScreenKeyboard`, `On
   - 確認（2026-12-03、headless sway + fcitx5 5.1.7 + foot）: Ctrl+A、x、Tab、Shift+← が `^A x \t ESC[1;2D` として届いた（`E2E_SCENARIO=pc`）。
   - 確認（2026-12-03、Fedora 45 KDE Plasma / KWin 6.8.3 + fcitx5 5.1.23 + Konsole）:
     - layer-shell 表示（Plasma パネルのすぐ上に配置）、フォーカス非奪取、`sweet-keyboard toggle`、Sweet IME での日本語入力・変換候補選択（「かんじ」→「感じ」）、`config.toml`（Dracula テーマ・PC 配列起動）はすべて正常に動作。
-    - 一方、**KWin 6.8.3 は一般クライアントに `zwp_virtual_keyboard_manager_v1` を公開しない**（特権 IM プロセスの `fcitx5-wayland-launcher` 専用）。そのため OSK は Fcitx5 経由にフォールバックし、通常キー（Tab / 矢印 / 英字）は届くが、Ctrl+A や Shift+← の修飾状態は Fcitx5 5.1.23 の転送時に落ちる（`a` や通常の `←` になる）。
+    - KWin 6.8.3 は一般クライアントに `zwp_virtual_keyboard_manager_v1` を公開しない（特権 IM プロセスの `fcitx5-wayland-launcher` 専用）。
+    - そこで `zwp_virtual_keyboard_manager_v1` が無い環境では、XDG Desktop Portal の `org.freedesktop.portal.RemoteDesktop`（`NotifyKeyboardKeycode`、`crates/app/src/portal.rs`）へフォールバックする。初回のみ KDE の許可ダイアログが出るが、`persist_mode = 2` の `restore_token` を `~/.local/state/sweet-keyboard/portal-token`（`0600`）に保存し、2 回目以降はダイアログなしで復帰する。
+    - 実機確認済み: 初回承認後に `restore_token` が保存され、再起動後はダイアログなしで `Ctrl+A`（`^A`）・`Shift+←` が Konsole に届き、OSK も閉じずに維持された。
   - 未確認: Hyprland。
-- 根本的には Fcitx5 側で、転送するキーの修飾状態も仮想キーボードで送るように直すのがよい（KDE Plasma Wayland でショートカットを通すにはこの修正が必須）。
+- 根本的には Fcitx5 側で、転送するキーの修飾状態も仮想キーボードで送るように直すのがよい（許可ダイアログもトレイアイコンも不要になる）。Sweet IME などの Fcitx5 アドオン側から特権 `wl_display` を使う案も理論上あり得るが、汎用 OSK としてはポータル方式の方が単体で完結する。
 
 ## 3. エンジン別の入力方法
 

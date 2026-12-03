@@ -19,7 +19,7 @@ Linux（Wayland）+ Fcitx5 向けの軽量なオンスクリーンキーボー�
   - GNOME（Mutter が `wlr-layer-shell` 非対応のため現時点では対象外）
 
 > **動作確認済み環境**:
-> - **Fedora 45 / KDE Plasma (KWin 6.8.3) + Fcitx5 5.1.23 + Sweet IME**: layer-shell 表示、フォーカス非奪取、`toggle`、日本語入力・候補選択、PC 配列、`config.toml` の動作を確認済み。なお KWin は一般クライアントへ `zwp_virtual_keyboard_v1` を公開しないため、PC 配列の修飾キー付きショートカット（Ctrl+A、Shift+← など）は Fcitx5 経由へフォールバックし修飾状態が落ちます（通常キー・Tab・矢印は動作）。
+> - **Fedora 45 / KDE Plasma (KWin 6.8.3) + Fcitx5 5.1.23 + Sweet IME**: layer-shell 表示、フォーカス非奪取、`toggle`、日本語入力・候補選択、PC 配列、`config.toml`、および XDG Desktop Portal `RemoteDesktop` 経由のショートカット送信（`Ctrl+A` / `Shift+←` など）を確認済み。
 > - **headless sway + Fcitx5 5.1.7（Sweet IME / fcitx5-mozc 2.28）**: 日本語入力・候補選択・ページ送り・`zwp_virtual_keyboard_v1` 経由のショートカット送信すべて確認済み。
 > - Hyprland は未確認です。
 
@@ -160,7 +160,7 @@ sweet-keyboard toggle
   - `Fn + Esc` → `` ` ``（Shift 併用で `~`）
   - `Fn + ⌫` → `Delete`（長押しリピート対応）
   - `Fn + ← / → / ↑ / ↓` → `Home` / `End` / `PgUp` / `PgDn`
-- **ショートカットの送信**: Fcitx5 の Wayland フロントエンドが転送キーの修飾状態を落とす制約を避けるため、Ctrl / Alt / Super 付きキーおよび Shift+矢印 / Shift+Tab は `zwp_virtual_keyboard_v1` 経由で直接送信します。
+- **ショートカットの送信**: Fcitx5 の Wayland フロントエンドが転送キーの修飾状態を落とす制約を避けるため、Ctrl / Alt / Super 付きキーおよび Shift+矢印 / Shift+Tab は `zwp_virtual_keyboard_v1` 経由で直接送信します。KDE Plasma など `zwp_virtual_keyboard_v1` を一般クライアントに公開しないコンポジタでは、自動的に XDG Desktop Portal（`org.freedesktop.portal.RemoteDesktop`）へフォールバックします（初回のみ許可ダイアログが表示され、トークンは `~/.local/state/sweet-keyboard/portal-token` に保存されて 2 回目以降はダイアログなしで動作します）。
 
 ## 開発・テスト
 
