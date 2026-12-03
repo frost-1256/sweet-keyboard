@@ -8,9 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use crate::config::{LayoutMode, Settings, ThemeChoice};
 use crate::portal::PortalKeyboard;
-use crate::sweet_sync::{self, SweetThemeWatcher};
 use crate::uinput::UinputKeyboard;
 use crate::vkbd::{self, VirtualKeyboard};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
@@ -39,6 +37,8 @@ use smithay_client_toolkit::{
     delegate_compositor, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
     delegate_seat, delegate_shm, delegate_touch, registry_handlers,
 };
+use sweet_keyboard_config::sweet_sync::{self, SweetThemeWatcher};
+use sweet_keyboard_config::{CliOverrides, ConfigWatcher, LayoutMode, Settings, ThemeChoice};
 use sweet_keyboard_fcitx::guess::Guess;
 use sweet_keyboard_fcitx::{Client, Command, Learned, Notification};
 use sweet_keyboard_layout::{Keyboard, Output};
@@ -117,10 +117,13 @@ struct App {
     guess: Guess,
     /// Watches `~/.config/sweet-ime/config.txt` when `theme = "sync"`.
     sweet_theme: Option<SweetThemeWatcher>,
+    /// Watches `~/.config/sweet-keyboard/config.toml` for live updates from
+    /// `sweet-keyboard-settings`.
+    config_watcher: Option<ConfigWatcher>,
     system_dark: bool,
 }
 
-pub fn run(options: Settings) -> Result<(), Box<dyn Error>> {
+pub fn run(options: Settings, cli: CliOverrides) -> Result<(), Box<dyn Error>> {
     let conn = Connection::connect_to_env()?;
     let (globals, queue) = registry_queue_init(&conn)?;
     let qh = queue.handle();
@@ -182,6 +185,12 @@ pub fn run(options: Settings) -> Result<(), Box<dyn Error>> {
         None
     };
 
+    let config_watcher = cli
+        .config
+        .clone()
+        .or_else(sweet_keyboard_config::default_path)
+        .map(|p| ConfigWatcher::new(p, cli));
+
     let mut app = App {
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &qh),
@@ -222,6 +231,7 @@ pub fn run(options: Settings) -> Result<(), Box<dyn Error>> {
         sweet: false,
         guess: Guess::default(),
         sweet_theme,
+        config_watcher,
         system_dark,
     };
     if options.show {
@@ -250,6 +260,37 @@ impl App {
         self.start.elapsed().as_millis() as u64
     }
 
+    fn sync_config(&mut self) {
+        if let Some(updated) = self
+            .config_watcher
+            .as_mut()
+            .and_then(ConfigWatcher::refresh)
+        {
+            debug!("reloaded config.toml");
+            self.osk.keyboard.set_options(updated.keyboard);
+            self.osk.keyboard.set_pc(updated.layout == LayoutMode::Pc);
+            match updated.theme {
+                ThemeChoice::SyncSweetIme => {
+                    let mut watcher = sweet_sync::config_dir().map(SweetThemeWatcher::new);
+                    let synced = watcher.as_mut().and_then(|w| w.refresh(self.system_dark));
+                    self.osk.theme = synced.unwrap_or_else(|| Theme::by_index(0, self.system_dark));
+                    self.sweet_theme = watcher;
+                }
+                ThemeChoice::Fixed(idx) => {
+                    self.osk.theme = Theme::by_index(idx, self.system_dark);
+                    self.sweet_theme = None;
+                }
+            }
+            if let Some(path) = fonts::find(updated.font.as_deref()) {
+                let _ = fonts::install(&self.ctx, &path);
+            }
+            self.renderer.invalidate();
+            self.dirty = true;
+            return;
+        }
+        self.sync_theme();
+    }
+
     fn sync_theme(&mut self) {
         let Some(watcher) = self.sweet_theme.as_mut() else {
             return;
@@ -265,7 +306,7 @@ impl App {
     }
 
     fn show(&mut self) {
-        self.sync_theme();
+        self.sync_config();
         if self.layer.is_some() {
             return;
         }

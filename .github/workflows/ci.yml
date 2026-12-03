@@ -131,8 +131,8 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Build release binary
-        run: cargo build --locked --release -p sweet-keyboard --bin sweet-keyboard
+      - name: Build release binaries
+        run: cargo build --locked --release -p sweet-keyboard --bin sweet-keyboard -p sweet-keyboard-settings --bin sweet-keyboard-settings
 
       - name: Assemble tarball
         run: |
@@ -140,7 +140,9 @@ jobs:
           stage="$RUNNER_TEMP/pkg/sweet-keyboard-linux-${{ matrix.arch }}"
           mkdir -p "$stage/bin" "$stage/share/applications" "$stage/share/sweet-keyboard"
           install -m755 target/release/sweet-keyboard "$stage/bin/sweet-keyboard"
+          install -m755 target/release/sweet-keyboard-settings "$stage/bin/sweet-keyboard-settings"
           install -m644 data/sweet-keyboard.desktop "$stage/share/applications/sweet-keyboard.desktop"
+          install -m644 data/sweet-keyboard-settings.desktop "$stage/share/applications/sweet-keyboard-settings.desktop"
           install -m644 data/config.example.toml "$stage/share/sweet-keyboard/config.example.toml"
           install -m644 data/sweet-keyboard.service "$stage/share/sweet-keyboard/sweet-keyboard.service"
           install -m644 data/99-sweet-keyboard-uinput.rules "$stage/share/sweet-keyboard/99-sweet-keyboard-uinput.rules"

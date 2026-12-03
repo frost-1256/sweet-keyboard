@@ -247,6 +247,28 @@ impl Client {
     }
 }
 
+/// Returns `true` if a `sweet-keyboard` instance already owns
+/// `org.fcitx.Fcitx5.VirtualKeyboard` on the session bus.
+pub fn is_running() -> bool {
+    let Ok(conn) = Connection::session() else {
+        return false;
+    };
+    let Ok(dbus) = zbus::blocking::fdo::DBusProxy::new(&conn) else {
+        return false;
+    };
+    let Ok(name) = zbus::names::BusName::try_from("org.fcitx.Fcitx5.VirtualKeyboard") else {
+        return false;
+    };
+    dbus.name_has_owner(name).unwrap_or(false)
+}
+
+/// Asks a running Fcitx5 to show the on-screen keyboard
+/// (`org.fcitx.Fcitx.VirtualKeyboard1.ShowVirtualKeyboard`).
+pub fn show() -> zbus::Result<()> {
+    let conn = Connection::session()?;
+    FcitxProxy::new(&conn)?.show_virtual_keyboard()
+}
+
 /// Asks a running Fcitx5 to show or hide the on-screen keyboard
 /// (`org.fcitx.Fcitx.VirtualKeyboard1.ToggleVirtualKeyboard`).
 pub fn toggle() -> zbus::Result<()> {

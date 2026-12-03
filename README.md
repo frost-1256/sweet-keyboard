@@ -28,11 +28,12 @@ Linux（Wayland）+ Fcitx5 向けの軽量なオンスクリーンキーボー�
 Rust ツールチェイン（edition 2024 対応）が必要です。
 
 ```sh
-cargo build --release -p sweet-keyboard
+cargo build --release -p sweet-keyboard -p sweet-keyboard-settings
 install -Dm755 target/release/sweet-keyboard ~/.local/bin/sweet-keyboard
+install -Dm755 target/release/sweet-keyboard-settings ~/.local/bin/sweet-keyboard-settings
 ```
 
-`~/.local/bin` に `PATH` が通っていることを確認してください。
+`~/.local/bin` に `PATH` が通っていることを確認してください。設定画面は `sweet-keyboard-settings`（または `data/sweet-keyboard-settings.desktop` を `~/.local/share/applications/` に配置）から起動できます。変更は自動保存され、次にキーボードを表示したとき再起動なしで反映されます。
 
 ## 使い方
 

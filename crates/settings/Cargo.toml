@@ -1,0 +1,17 @@
+[package]
+name = "sweet-keyboard-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Settings GUI for Sweet Keyboard"
+
+[[bin]]
+name = "sweet-keyboard-settings"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+egui.workspace = true
+sweet-keyboard-config.workspace = true
+sweet-keyboard-layout.workspace = true
+sweet-keyboard-view.workspace = true
