@@ -106,6 +106,9 @@ pub enum Code {
     CapsLock,
     /// The PC layout's Fn: the next key types its [`pc::with_fn`] key.
     Fn,
+    /// Empty space that keeps the keys around it in place; not drawn,
+    /// and never pressed.
+    Gap,
     Shift,
     Backspace,
     Enter,
@@ -292,6 +295,9 @@ struct Press {
     used: bool,
     long_press_at: Option<u64>,
     repeat_at: Option<u64>,
+    /// What the press types: the key, or its Fn key when Fn was on as the
+    /// press started (so a held Fn+⌫ repeats Delete).
+    acts_as: Key,
 }
 
 /// The keyboard: its pages, state and the press in progress.
@@ -630,6 +636,9 @@ impl Keyboard {
         let mut best_d = f32::MAX;
         for (r, row) in self.rows.iter().enumerate() {
             for (c, k) in row.iter().enumerate() {
+                if k.code == Code::Gap {
+                    continue;
+                }
                 let d = k.rect.distance2(x, y);
                 if d < best_d {
                     best_d = d;
@@ -765,6 +774,7 @@ impl Keyboard {
             return out;
         };
         let key = self.key(at).clone();
+        let acts_as = self.acting_key(&key);
         let mut press = Press {
             pointer,
             key: at,
@@ -774,16 +784,25 @@ impl Keyboard {
             used: false,
             long_press_at: key.hint.map(|_| now + LONG_PRESS_MS),
             repeat_at: None,
+            acts_as: acts_as.clone(),
         };
-        if key.repeats() {
+        if key.repeats() || acts_as.repeats() {
             press.used = true;
             press.repeat_at = Some(now + REPEAT_DELAY_MS);
             self.press = Some(press);
-            self.fire(&key, now, &mut out);
+            self.fire(&acts_as, now, &mut out);
         } else {
             self.press = Some(press);
         }
         out
+    }
+
+    /// What pressing `key` types now: its Fn key while Fn is on.
+    fn acting_key(&self, key: &Key) -> Key {
+        match pc::with_fn(key.code) {
+            Some(code) if self.fn_key.on() => Key::new(key.label, code, key.width),
+            _ => key.clone(),
+        }
     }
 
     pub fn pointer_move(&mut self, pointer: u64, x: f32, y: f32) -> Vec<Output> {
@@ -811,9 +830,13 @@ impl Keyboard {
             return out;
         }
         let at = self.key_at(x, y);
+        let acts_as = at.map(|at| self.acting_key(self.key(at)));
         let press = self.press.as_mut().expect("checked above");
-        if let Some(at) = at.filter(|&at| at != press.key) {
+        if let (Some(at), Some(acts_as)) = (at, acts_as)
+            && at != press.key
+        {
             press.key = at;
+            press.acts_as = acts_as;
             press.long_press_at = None;
             press.swipe_x = x;
         }
@@ -850,6 +873,7 @@ impl Keyboard {
             return out;
         };
         let key = self.rows[press.key.0][press.key.1].clone();
+        let acts_as = press.acts_as.clone();
         if press.long_press_at.is_some_and(|t| t <= now) {
             if let Some(p) = self.press.as_mut() {
                 p.long_press_at = None;
@@ -870,11 +894,15 @@ impl Keyboard {
             .and_then(|p| p.repeat_at)
             .filter(|&t| t <= now)
         {
-            let interval = if key.code == Code::Backspace { 50 } else { 70 };
+            let deletes = matches!(
+                acts_as.code,
+                Code::Backspace | Code::Special(keysym::DELETE)
+            );
+            let interval = if deletes { 50 } else { 70 };
             if let Some(p) = self.press.as_mut() {
                 p.repeat_at = Some(t.max(now.saturating_sub(interval)) + interval);
             }
-            self.fire(&key, now, &mut out);
+            self.fire(&acts_as, now, &mut out);
         }
         out
     }
@@ -884,8 +912,7 @@ impl Keyboard {
             return;
         };
         if !p.used && !p.swiped && !p.long_pressed {
-            let key = self.key(p.key).clone();
-            self.fire(&key, now, out);
+            self.fire(&p.acts_as, now, out);
         }
     }
 
@@ -937,24 +964,11 @@ impl Keyboard {
         self.send_with(keysym, shift, out);
     }
 
+    /// Acts on `k`, which is already its Fn key when Fn was on (see
+    /// [`Keyboard::acting_key`]).
     fn fire(&mut self, k: &Key, now: u64, out: &mut Vec<Output>) {
-        // Fn: the key types its Fn key instead, as if that one were pressed.
-        if self.fn_key.on()
-            && let Some(code) = pc::with_fn(k.code)
-        {
-            // Only once: Fn+⌫ is Delete, not Fn+Delete (Insert).
-            let latch = self.fn_key;
-            self.fn_key = Latch::Off;
-            let mapped = Key::new(k.label, code, k.width);
-            self.fire(&mapped, now, out);
-            self.fn_key = if latch == Latch::Locked {
-                Latch::Locked
-            } else {
-                Latch::Off
-            };
-            return;
-        }
         match k.code {
+            Code::Gap => {}
             // The PC layout has a Caps Lock key: Shift is only Shift.
             Code::Shift if self.page == Page::Pc => self.shift = !self.shift,
             Code::Fn => {

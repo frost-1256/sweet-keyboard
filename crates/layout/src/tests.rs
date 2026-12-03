@@ -511,16 +511,37 @@ fn fn_reaches_navigation_keys() {
         [key(keysym::PAGE_UP)]
     );
     tap(&mut kb, Code::Fn);
-    assert_eq!(
-        tap(&mut kb, Code::Backspace),
-        [key(keysym::DELETE)],
-        "only one Fn step"
+    assert_eq!(tap(&mut kb, Code::Backspace), [key(keysym::DELETE)]);
+    assert_eq!(tap(&mut kb, Code::Backspace), [key(keysym::BACKSPACE)]);
+}
+
+#[test]
+fn delete_is_fn_backspace_and_repeats() {
+    let mut kb = pc_keyboard();
+    assert!(
+        kb.rows()
+            .iter()
+            .flatten()
+            .all(|k| k.code != Code::Special(keysym::DELETE)),
+        "no Delete key of its own"
     );
     tap(&mut kb, Code::Fn);
-    assert_eq!(
-        tap(&mut kb, Code::Special(keysym::DELETE)),
-        [key(keysym::INSERT)]
-    );
+    let (x, y) = center(&kb, Code::Backspace);
+    assert_eq!(kb.pointer_down(0, x, y, 1_000), [key(keysym::DELETE)]);
+    assert_eq!(kb.fn_key(), Latch::Off);
+    // Holding it keeps deleting forward, though Fn let go.
+    assert_eq!(kb.tick(1_400), [key(keysym::DELETE)]);
+    assert_eq!(kb.tick(1_450), [key(keysym::DELETE)]);
+    assert!(kb.pointer_up(0, 1_460).is_empty());
+}
+
+#[test]
+fn the_gap_right_of_up_is_not_a_key() {
+    let kb = pc_keyboard();
+    let gap = kb.rows()[3].last().unwrap();
+    assert_eq!(gap.code, Code::Gap);
+    let at = kb.key_at(gap.rect.center_x(), gap.rect.center_y()).unwrap();
+    assert_ne!(kb.key(at).code, Code::Gap);
 }
 
 #[test]
@@ -552,15 +573,12 @@ fn a_locked_fn_stays_on() {
 }
 
 #[test]
-fn arrows_and_delete_repeat() {
+fn arrows_repeat() {
     let mut kb = pc_keyboard();
     let (x, y) = center(&kb, Code::Special(keysym::DOWN));
     assert_eq!(kb.pointer_down(0, x, y, 0), [key(keysym::DOWN)]);
     assert_eq!(kb.tick(400), [key(keysym::DOWN)]);
     kb.pointer_up(0, 410);
-    let (x, y) = center(&kb, Code::Special(keysym::DELETE));
-    assert_eq!(kb.pointer_down(0, x, y, 1_000), [key(keysym::DELETE)]);
-    kb.pointer_up(0, 1_010);
 }
 
 #[test]

@@ -513,6 +513,9 @@ impl Osk {
         let pressed = kb.pressed();
         for (r, row) in kb.rows().iter().enumerate() {
             for (c, k) in row.iter().enumerate() {
+                if k.code == Code::Gap {
+                    continue;
+                }
                 let is_pressed = pressed == Some((r, c));
                 let on = kb.is_on(k);
                 let rect = key_rect(origin, k);

@@ -7,7 +7,7 @@
 //! [Esc][1][2][3][4][5][6][7][8][9][0][-][=][  ⌫  ]
 //! [Tab ][q][w][e][r][t][y][u][i][o][p][[][]][ \ ]
 //! [Caps ][a][s][d][f][g][h][j][k][l][;]['][  ⏎   ]
-//! [ ⇧    ][z][x][c][v][b][n][m][,][.][/][⇧][↑][Del]
+//! [ ⇧    ][z][x][c][v][b][n][m][,][.][/][⇧][↑]
 //! [Ctrl][Sup][Alt][🌐][  space  ][Alt][Fn][←][↓][→]
 //! ```
 
@@ -45,7 +45,7 @@ pub fn shifted(c: char) -> Option<char> {
 }
 
 /// What a key does while Fn is on: digits, `-` and `=` are F1 to F12, the
-/// arrows Home, End, PgUp and PgDn, ⌫ Delete, Del Insert, and Esc the `
+/// arrows Home, End, PgUp and PgDn, ⌫ Delete, and Esc the `
 /// key it replaces.
 pub fn with_fn(code: Code) -> Option<Code> {
     let f = |n: u32| Some(Code::Special(keysym::F1 + n - 1));
@@ -55,7 +55,6 @@ pub fn with_fn(code: Code) -> Option<Code> {
         Code::Char('-') => f(11),
         Code::Char('=') => f(12),
         Code::Backspace => Some(Code::Special(keysym::DELETE)),
-        Code::Special(keysym::DELETE) => Some(Code::Special(keysym::INSERT)),
         Code::Special(keysym::ESCAPE) => Some(Code::Char('`')),
         Code::Left => Some(Code::Special(keysym::HOME)),
         Code::Right => Some(Code::Special(keysym::END)),
@@ -72,7 +71,6 @@ pub fn fn_label(code: Code) -> Option<String> {
             return Some(format!("F{}", k - keysym::F1 + 1));
         }
         Code::Special(keysym::DELETE) => "Del",
-        Code::Special(keysym::INSERT) => "Ins",
         Code::Special(keysym::HOME) => "Home",
         Code::Special(keysym::END) => "End",
         Code::Special(keysym::PAGE_UP) => "PgUp",
@@ -122,7 +120,8 @@ pub fn rows() -> Vec<Vec<Key>> {
     r3.extend(keys("zxcvbnm,./"));
     r3.push(Key::new("⇧", Code::Shift, 1.0));
     r3.push(special("↑", keysym::UP, 1.0));
-    r3.push(special("Del", keysym::DELETE, 1.0).func());
+    // Nothing right of ↑, so that it sits above ↓ (Delete is Fn+⌫).
+    r3.push(Key::new("", Code::Gap, 1.0));
 
     let r4 = vec![
         modifier("Ctrl", Modifier::Ctrl, 1.25),
