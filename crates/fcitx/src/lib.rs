@@ -78,6 +78,16 @@ trait Fcitx {
 }
 
 #[proxy(
+    interface = "org.fcitx.Fcitx.Controller1",
+    default_service = "org.fcitx.Fcitx5",
+    default_path = "/controller",
+    gen_async = false
+)]
+trait Controller {
+    fn current_input_method(&self) -> zbus::Result<String>;
+}
+
+#[proxy(
     interface = "io.github.sweetime.Keyboard1",
     default_service = "org.fcitx.Fcitx5",
     default_path = "/sweetime/keyboard",
@@ -169,6 +179,7 @@ impl Impanel {
 struct Live {
     backend: BackendProxy<'static>,
     fcitx: FcitxProxy<'static>,
+    controller: ControllerProxy<'static>,
     sweet: SweetProxy<'static>,
     start: Instant,
 }
@@ -196,6 +207,9 @@ impl Calls for Live {
     fn hide_virtual_keyboard(&mut self) -> Result<(), String> {
         self.fcitx.hide_virtual_keyboard().map_err(err)
     }
+    fn show_virtual_keyboard(&mut self) -> Result<(), String> {
+        self.fcitx.show_virtual_keyboard().map_err(err)
+    }
     fn sweet_half_space(&mut self) -> Result<bool, String> {
         self.sweet.half_space().map_err(err)
     }
@@ -214,6 +228,9 @@ impl Calls for Live {
     fn sweet_set_mode(&mut self, japanese: bool) -> Result<bool, String> {
         self.sweet.set_mode(japanese).map_err(err)
     }
+    fn current_input_method(&mut self) -> Result<String, String> {
+        self.controller.current_input_method().map_err(err)
+    }
 }
 
 /// Sends commands to Fcitx5 and Sweet IME.
@@ -227,6 +244,13 @@ impl Client {
     pub fn send(&self, cmd: Command) {
         let _ = self.commands.send(cmd);
     }
+}
+
+/// Asks a running Fcitx5 to show or hide the on-screen keyboard
+/// (`org.fcitx.Fcitx.VirtualKeyboard1.ToggleVirtualKeyboard`).
+pub fn toggle() -> zbus::Result<()> {
+    let conn = Connection::session()?;
+    FcitxProxy::new(&conn)?.toggle_virtual_keyboard()
 }
 
 /// Connects to the session bus, takes the keyboard's bus name and starts
@@ -255,6 +279,7 @@ pub fn start(
     let live = Live {
         backend: BackendProxy::new(&conn)?,
         fcitx: FcitxProxy::new(&conn)?,
+        controller: ControllerProxy::new(&conn)?,
         sweet: SweetProxy::builder(&conn)
             .cache_properties(zbus::proxy::CacheProperties::No)
             .build()?,
@@ -323,5 +348,7 @@ pub fn start(
             }
         })?;
 
+    // Learn the state Fcitx5 is in before any notification arrives.
+    let _ = cmd_tx.send(Command::Refresh);
     Ok((Client { commands: cmd_tx }, rx))
 }

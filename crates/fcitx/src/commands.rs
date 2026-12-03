@@ -23,8 +23,13 @@ pub enum Command {
     ToggleMode,
     /// Hide the keyboard and tell Fcitx5 it is hidden.
     Hide,
+    /// Ask Fcitx5 to switch to on-screen keyboard mode and show the keyboard.
+    Show,
     /// The input method that is now active, from `NotifyIMActivated`.
     ImActivated(String),
+    /// Ask Fcitx5 which input method is active (at start, before any
+    /// `NotifyIMActivated`).
+    Refresh,
 }
 
 /// The D-Bus calls the commands need.
@@ -36,6 +41,8 @@ pub trait Calls {
     fn next_page(&mut self) -> Result<(), String>;
     /// `org.fcitx.Fcitx.VirtualKeyboard1.HideVirtualKeyboard`.
     fn hide_virtual_keyboard(&mut self) -> Result<(), String>;
+    /// `org.fcitx.Fcitx.VirtualKeyboard1.ShowVirtualKeyboard`.
+    fn show_virtual_keyboard(&mut self) -> Result<(), String>;
     /// Sweet IME's `io.github.sweetime.Keyboard1` methods.
     fn sweet_half_space(&mut self) -> Result<bool, String>;
     fn sweet_undo(&mut self) -> Result<bool, String>;
@@ -43,6 +50,8 @@ pub trait Calls {
     fn sweet_get_state(&mut self) -> Result<(bool, bool, bool), String>;
     fn sweet_get_mode(&mut self) -> Result<bool, String>;
     fn sweet_set_mode(&mut self, japanese: bool) -> Result<bool, String>;
+    /// `org.fcitx.Fcitx.Controller1.CurrentInputMethod`.
+    fn current_input_method(&mut self) -> Result<String, String>;
 }
 
 /// What the commands learned that the keyboard should show.
@@ -57,6 +66,8 @@ pub enum Learned {
     },
     /// Sweet IME is in Japanese mode (true) or English.
     SweetMode(bool),
+    /// The active input method, asked by [`Command::Refresh`].
+    InputMethod(String),
 }
 
 /// Runs commands in order against `calls`.
@@ -99,6 +110,7 @@ impl<C: Calls> Runner<C> {
             Command::PrevPage => check(self.calls.prev_page()),
             Command::NextPage => check(self.calls.next_page()),
             Command::Hide => check(self.calls.hide_virtual_keyboard()),
+            Command::Show => check(self.calls.show_virtual_keyboard()),
             Command::HalfSpace => {
                 if !(self.sweet && self.calls.sweet_half_space().unwrap_or(false)) {
                     check(self.key(keysym::SPACE, keysym::SHIFT_MASK));
@@ -128,32 +140,47 @@ impl<C: Calls> Runner<C> {
                     check(self.key(keysym::ZENKAKU_HANKAKU, 0));
                 }
             }
-            Command::ImActivated(name) => {
-                self.im = name;
-                let was = self.sweet;
-                self.sweet = false;
-                self.sweet_mode = false;
-                if self.im == SWEET_IM {
-                    // The add-on loads on demand, so look only now.
-                    if let Ok((composing, converting, can_undo)) = self.calls.sweet_get_state() {
-                        self.sweet = true;
-                        learned.push(Learned::SweetState {
-                            composing,
-                            converting,
-                            can_undo,
-                        });
-                        if let Ok(japanese) = self.calls.sweet_get_mode() {
-                            self.sweet_mode = true;
-                            learned.push(Learned::SweetMode(japanese));
-                        }
-                    }
+            Command::ImActivated(name) => self.activated(name, &mut learned),
+            Command::Refresh => match self.calls.current_input_method() {
+                Ok(name) if !name.is_empty() => {
+                    learned.push(Learned::InputMethod(name.clone()));
+                    self.activated(name, &mut learned);
                 }
-                if self.sweet != was || self.sweet {
-                    learned.insert(0, Learned::SweetAvailable(self.sweet));
+                Ok(_) => {}
+                Err(e) => errors.push(e),
+            },
+        }
+        (learned, errors)
+    }
+
+    /// `name` became the active input method: look Sweet IME up if it is.
+    fn activated(&mut self, name: String, learned: &mut Vec<Learned>) {
+        self.im = name;
+        let was = self.sweet;
+        self.sweet = false;
+        self.sweet_mode = false;
+        if self.im == SWEET_IM {
+            // The add-on loads on demand, so look only now.
+            if let Ok((composing, converting, can_undo)) = self.calls.sweet_get_state() {
+                self.sweet = true;
+                learned.push(Learned::SweetState {
+                    composing,
+                    converting,
+                    can_undo,
+                });
+                if let Ok(japanese) = self.calls.sweet_get_mode() {
+                    self.sweet_mode = true;
+                    learned.push(Learned::SweetMode(japanese));
                 }
             }
         }
-        (learned, errors)
+        if self.sweet != was || self.sweet {
+            let at = learned
+                .iter()
+                .position(|l| !matches!(l, Learned::InputMethod(_)))
+                .unwrap_or(learned.len());
+            learned.insert(at, Learned::SweetAvailable(self.sweet));
+        }
     }
 
     fn key(&mut self, keysym: u32, state: u32) -> Result<(), String> {
@@ -215,6 +242,10 @@ mod tests {
             self.log.push("hide".into());
             Ok(())
         }
+        fn show_virtual_keyboard(&mut self) -> Result<(), String> {
+            self.log.push("show".into());
+            Ok(())
+        }
         fn sweet_half_space(&mut self) -> Result<bool, String> {
             self.sweet_call("HalfSpace")
         }
@@ -239,6 +270,15 @@ mod tests {
             self.log.push(format!("SetMode {japanese}"));
             self.japanese = japanese;
             Ok(true)
+        }
+        fn current_input_method(&mut self) -> Result<String, String> {
+            self.log.push("CurrentInputMethod".into());
+            Ok(if self.sweet {
+                "sweetime"
+            } else {
+                "keyboard-us"
+            }
+            .into())
         }
     }
 
@@ -327,5 +367,28 @@ mod tests {
         r.calls.log.clear();
         r.run(Command::ToggleMode);
         assert_eq!(log(&r), ["key 0xff2a 0 down", "key 0xff2a 0 up"]);
+    }
+
+    #[test]
+    fn refresh_reports_the_active_input_method() {
+        let mut r = runner(false, false);
+        let (learned, _) = r.run(Command::Refresh);
+        assert_eq!(learned, [Learned::InputMethod("keyboard-us".into())]);
+
+        let mut r = runner(true, true);
+        let (learned, _) = r.run(Command::Refresh);
+        assert_eq!(
+            learned,
+            [
+                Learned::InputMethod("sweetime".into()),
+                Learned::SweetAvailable(true),
+                Learned::SweetState {
+                    composing: true,
+                    converting: false,
+                    can_undo: true
+                },
+                Learned::SweetMode(true),
+            ]
+        );
     }
 }

@@ -133,7 +133,7 @@ fn argb(c: Color32) -> u32 {
 }
 
 fn draw_mesh(target: &mut Target<'_>, mesh: &Mesh, texture: &Texture, ppp: f32, clip: [i64; 4]) {
-    for tri in mesh.indices.chunks_exact(3) {
+    for tri in mesh.indices.as_chunks::<3>().0 {
         let v = [
             &mesh.vertices[tri[0] as usize],
             &mesh.vertices[tri[1] as usize],

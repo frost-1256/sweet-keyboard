@@ -146,24 +146,29 @@ Sweet IME の fcitx5 アドオンは fcitx5 のプロセス内で動いている
 
 eframe（winit）は layer-shell に対応していないので、**Wayland は自前で統合する**。
 
+**描画は GPU を使わず CPU で行う（決定、2026-12-03）。** egui が出した三角形メッシュを、自前のソフトウェアレンダラ（`crates/view/src/soft.rs`）で 32bit ARGB のバッファに描き、`wl_shm` で渡す。
+
+- 理由: EGL/GL のコンテキストが要らないので、依存もメモリも軽くなる。WSLg や GPU の無い環境でも同じように動く。キーボードは入力があったときだけ描き直し、図形もほぼ角丸の矩形と文字なので、CPU で十分に間に合う。
+- 計測: Windows の release ビルドで、824x568 px（2 倍スケール）の 1 フレームが約 9.5 ms（egui の処理とメッシュ化を含む）。押したキーのまわりだけを描き直す最適化は、まだしていない。
+
 | 役割 | crate |
 |---|---|
-| UI 描画 | `egui` + `egui_glow`（Sweet IME 設定アプリと同じ glow 系。バージョンは 0.37 に合わせる） |
-| Wayland + layer-shell | `smithay-client-toolkit`（`wlr-layer-shell`, seat/touch/pointer） |
-| GL コンテキスト | `wayland-egl` + `khronos-egl`（または `glutin`）→ `glow` |
-| X11 | `eframe` の X11 バックエンド + `x11rb` で window type / WM_HINTS / strut を後から設定する。winit の X11 拡張でどこまで足りるかは要検証 |
-| D-Bus | `zbus`（pure Rust。サービス公開と呼び出しの両方） |
-| 設定 | `serde` + `toml`（`~/.config/sweet-keyboard/config.toml`） |
+| UI 描画 | `egui` 0.37（Sweet IME 設定アプリと同じバージョン）。Painter で描き、自前のソフトウェアレンダラで画素にする |
+| Wayland + layer-shell | `smithay-client-toolkit` 0.20（`wlr-layer-shell`, seat/touch/pointer, `wl_shm`, calloop） |
+| X11 | 未実装。`x11rb` で window type / WM_HINTS / strut を設定し、同じソフトウェアレンダラの結果を `PutImage`（または MIT-SHM）で出す予定 |
+| D-Bus | `zbus` 5（pure Rust。サービス公開と呼び出しの両方） |
+| 設定 | 未実装。`serde` + `toml`（`~/.config/sweet-keyboard/config.toml`）の予定 |
 
-- Wayland 側の統合コードは「SCTK のイベント → `egui::RawInput`（touch/pointer）」と「`egui_glow::Painter` で EGL サーフェスに描く」の 2 つだけにする。
-- 画面スケール（`wl_output` scale / fractional-scale）は `pixels_per_point` に反映する。
+- Wayland 側の統合は、SCTK のポインタ/タッチのイベントを `Osk` に直接渡す。egui の `RawInput` は経由しない。
+- 画面スケールは、整数の `wl_surface` スケールを `pixels_per_point` に反映する。fractional-scale は未対応。
 
 ### クレート構成（workspace）
 
-- `crates/layout` … ページ・キー定義、寸法、ヒットテスト、フリック判定、かな→ローマ字、エンジン別の送信列。UI 非依存なので、Windows でもユニットテストできる。
-- `crates/view` … egui `Painter` によるキーボード・候補バーの描画、テーマ、アイコン。
-- `crates/fcitx` … zbus で上記 D-Bus API。
-- `crates/app` … Wayland（SCTK + egui_glow）/ X11（eframe）のバックエンドとメインループ。バイナリ `sweet-keyboard`。
+- `crates/layout` … ページ・キー定義、寸法、ヒットテスト、タッチ処理（長押し、リピート、スワイプ、ロールオーバー、Shift）、送信する keysym。UI 非依存なので、Windows でもユニットテストできる。
+- `crates/view` … egui `Painter` によるキーボード・候補バーの描画、テーマ、アイコン、フォント探し、ソフトウェアレンダラ。
+- `crates/fcitx` … zbus で上記 D-Bus API。呼び出しは専用スレッドで順番に実行する。Sweet IME が無いときの代わりの送り方もここにある（`commands.rs`、バス無しでテストできる）。
+- `crates/app` … Linux の本体（バイナリ `sweet-keyboard`）。今は Wayland（SCTK + layer-shell + `wl_shm`）だけ。
+- `crates/preview` … どの OS でも見た目を確かめるための eframe アプリ。`--soft` でソフトウェアレンダラの結果を PNG に出せる。
 
 ## 6. 開発環境
 

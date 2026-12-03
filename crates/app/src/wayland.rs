@@ -1,0 +1,615 @@
+//! The keyboard on Wayland: a `wlr-layer-shell` surface at the bottom of
+//! the screen that never takes keyboard focus, drawn on the CPU into
+//! `wl_shm` buffers. It redraws only when something changed.
+
+use std::error::Error;
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
+use smithay_client_toolkit::output::{OutputHandler, OutputState};
+use smithay_client_toolkit::reexports::calloop::EventLoop;
+use smithay_client_toolkit::reexports::calloop::ping::make_ping;
+use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
+use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
+use smithay_client_toolkit::reexports::client::protocol::{
+    wl_output, wl_pointer, wl_seat, wl_shm, wl_surface, wl_touch,
+};
+use smithay_client_toolkit::reexports::client::{Connection, QueueHandle};
+use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
+use smithay_client_toolkit::seat::touch::TouchHandler;
+use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
+use smithay_client_toolkit::shell::WaylandSurface;
+use smithay_client_toolkit::shell::wlr_layer::{
+    Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
+    LayerSurfaceConfigure,
+};
+use smithay_client_toolkit::shm::slot::SlotPool;
+use smithay_client_toolkit::shm::{Shm, ShmHandler};
+use smithay_client_toolkit::{
+    delegate_compositor, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
+    delegate_seat, delegate_shm, delegate_touch, registry_handlers,
+};
+use sweet_keyboard_fcitx::{Client, Command, Learned, Notification};
+use sweet_keyboard_layout::{Keyboard, Output};
+use sweet_keyboard_view::soft::{SoftRenderer, Target, render_osk};
+use sweet_keyboard_view::{Candidates, Event, Osk, Theme, fonts};
+
+#[derive(Default)]
+pub struct Options {
+    /// Show the keyboard at start (and switch Fcitx5 to on-screen keyboard mode).
+    pub show: bool,
+    pub theme: usize,
+    pub font: Option<PathBuf>,
+}
+
+/// The mouse is one pointer; touches use their ids plus this.
+const TOUCH_BASE: u64 = 1;
+
+/// Logs to stderr when `SWEET_KEYBOARD_DEBUG` is set.
+macro_rules! debug {
+    ($($arg:tt)*) => {
+        if std::env::var_os("SWEET_KEYBOARD_DEBUG").is_some() {
+            eprintln!("sweet-keyboard: {}", format_args!($($arg)*));
+        }
+    };
+}
+
+struct App {
+    registry: RegistryState,
+    seats: SeatState,
+    outputs: OutputState,
+    compositor: CompositorState,
+    layer_shell: LayerShell,
+    shm: Shm,
+    qh: QueueHandle<App>,
+    pool: Option<SlotPool>,
+    layer: Option<LayerSurface>,
+    configured: bool,
+    /// Surface size in logical pixels (dp).
+    width: u32,
+    height: u32,
+    scale: i32,
+    pointer: Option<wl_pointer::WlPointer>,
+    pointer_down: bool,
+    touch: Option<wl_touch::WlTouch>,
+
+    osk: Osk,
+    ctx: egui::Context,
+    renderer: SoftRenderer,
+    pixels: Vec<u32>,
+    client: Client,
+    notifications: Receiver<Notification>,
+    start: Instant,
+    dirty: bool,
+
+    /// Sweet IME's keyboard interface answers.
+    sweet: bool,
+    candidates_shown: bool,
+}
+
+pub fn run(options: Options) -> Result<(), Box<dyn Error>> {
+    let conn = Connection::connect_to_env()?;
+    let (globals, queue) = registry_queue_init(&conn)?;
+    let qh = queue.handle();
+    let mut event_loop: EventLoop<App> = EventLoop::try_new()?;
+    WaylandSource::new(conn.clone(), queue)
+        .insert(event_loop.handle())
+        .map_err(|e| e.error)?;
+
+    let (ping, ping_source) = make_ping()?;
+    event_loop
+        .handle()
+        .insert_source(ping_source, |_, _, _| {})
+        .map_err(|e| e.error)?;
+    let (client, notifications) = sweet_keyboard_fcitx::start(move || ping.ping())?;
+
+    let ctx = egui::Context::default();
+    match fonts::find(options.font.as_deref()) {
+        Some(path) if fonts::install(&ctx, &path) => {
+            eprintln!("sweet-keyboard: font {}", path.display())
+        }
+        _ => eprintln!(
+            "sweet-keyboard: no Japanese font found (install Noto Sans CJK or pass --font)"
+        ),
+    }
+    let osk = Osk::new(Keyboard::default(), Theme::by_index(options.theme, false));
+
+    let mut app = App {
+        registry: RegistryState::new(&globals),
+        seats: SeatState::new(&globals, &qh),
+        outputs: OutputState::new(&globals, &qh),
+        compositor: CompositorState::bind(&globals, &qh)?,
+        layer_shell: LayerShell::bind(&globals, &qh).map_err(|e| {
+            format!("the compositor has no wlr-layer-shell ({e}); X11 is not supported yet")
+        })?,
+        shm: Shm::bind(&globals, &qh)?,
+        qh: qh.clone(),
+        pool: None,
+        layer: None,
+        configured: false,
+        width: 0,
+        height: 0,
+        scale: 1,
+        pointer: None,
+        pointer_down: false,
+        touch: None,
+        osk,
+        ctx,
+        renderer: SoftRenderer::default(),
+        pixels: Vec::new(),
+        client,
+        notifications,
+        start: Instant::now(),
+        dirty: true,
+        sweet: false,
+        candidates_shown: false,
+    };
+    if options.show {
+        app.show();
+        app.client.send(Command::Show);
+    }
+
+    loop {
+        let timeout = app
+            .osk
+            .next_deadline()
+            .map(|d| Duration::from_millis(d.saturating_sub(app.now())));
+        event_loop.dispatch(timeout, &mut app)?;
+        app.drain_notifications();
+        let now = app.now();
+        let events = app.osk.tick(now);
+        app.handle(events);
+        if app.dirty {
+            app.draw();
+        }
+    }
+}
+
+impl App {
+    fn now(&self) -> u64 {
+        self.start.elapsed().as_millis() as u64
+    }
+
+    fn show(&mut self) {
+        if self.layer.is_some() {
+            return;
+        }
+        let surface = self.compositor.create_surface(&self.qh);
+        let layer = self.layer_shell.create_layer_surface(
+            &self.qh,
+            surface,
+            Layer::Top,
+            Some("sweet-keyboard"),
+            None,
+        );
+        layer.set_anchor(Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        let height = self.osk.preferred_height().ceil() as u32;
+        layer.set_size(0, height);
+        layer.set_exclusive_zone(height as i32);
+        layer.commit();
+        self.layer = Some(layer);
+        self.configured = false;
+    }
+
+    fn hide(&mut self) {
+        self.layer = None;
+        self.configured = false;
+        self.osk.keyboard.pointer_cancel();
+    }
+
+    fn drain_notifications(&mut self) {
+        while let Ok(n) = self.notifications.try_recv() {
+            debug!("notification {n:?}");
+            match n {
+                Notification::Show => self.show(),
+                Notification::Hide => self.hide(),
+                Notification::Candidates { items, cursor, .. } => {
+                    self.candidates_shown = !items.is_empty();
+                    let cursor = usize::try_from(cursor).ok().filter(|&c| c < items.len());
+                    self.osk.set_candidates(Candidates { items, cursor });
+                    if !self.sweet {
+                        // Other engines: guess from the candidates (most
+                        // apps show the preedit themselves).
+                        self.osk.keyboard.set_state(self.candidates_shown, false);
+                    }
+                }
+                Notification::Preedit(text) => {
+                    if !self.sweet {
+                        self.osk
+                            .keyboard
+                            .set_state(!text.is_empty() || self.candidates_shown, false);
+                    }
+                }
+                Notification::ImActivated(name)
+                | Notification::Learned(Learned::InputMethod(name)) => {
+                    // The keyboard layouts are English; Sweet IME reports its own mode.
+                    if name.starts_with("keyboard-") {
+                        self.osk.keyboard.set_english(true);
+                    } else if name != sweet_keyboard_fcitx::commands::SWEET_IM {
+                        self.osk.keyboard.set_english(false);
+                    }
+                }
+                Notification::Learned(Learned::SweetAvailable(on)) => {
+                    self.sweet = on;
+                    if !on {
+                        self.osk.keyboard.set_undo_available(false);
+                    }
+                }
+                Notification::Learned(Learned::SweetState {
+                    composing,
+                    converting,
+                    can_undo,
+                }) => {
+                    self.osk.keyboard.set_state(composing, converting);
+                    self.osk.keyboard.set_undo_available(can_undo);
+                }
+                Notification::Learned(Learned::SweetMode(japanese)) => {
+                    self.osk.keyboard.set_english(!japanese)
+                }
+                Notification::Error(e) => eprintln!("sweet-keyboard: {e}"),
+                Notification::PreeditCaret(_)
+                | Notification::ImDeactivated(_)
+                | Notification::ImListChanged => {}
+            }
+            self.dirty = true;
+        }
+    }
+
+    fn handle(&mut self, events: Vec<Event>) {
+        for e in events {
+            debug!("event {e:?}");
+            self.dirty = true;
+            let cmd = match e {
+                Event::Output(Output::Key { keysym, state }) => Command::Key { keysym, state },
+                Event::Output(Output::HalfSpace) => Command::HalfSpace,
+                Event::Output(Output::ToggleMode) => Command::ToggleMode,
+                Event::SelectCandidate(i) => Command::SelectCandidate(i as i32),
+                Event::Undo => Command::Undo,
+                Event::Hide => {
+                    self.hide();
+                    Command::Hide
+                }
+            };
+            self.client.send(cmd);
+        }
+    }
+
+    fn pointer_event(&mut self, id: u64, kind: PointerKind, x: f64, y: f64) {
+        let p = egui::pos2(x as f32, y as f32);
+        let now = self.now();
+        debug!("pointer {id} {kind:?} at {x:.0},{y:.0}");
+        let events = match kind {
+            PointerKind::Down => self.osk.pointer_down(id, p, now),
+            PointerKind::Move => self.osk.pointer_move(id, p),
+            PointerKind::Up => self.osk.pointer_up(id, now),
+        };
+        self.dirty = true;
+        self.handle(events);
+    }
+
+    /// Draws if the surface is configured, resizing it when the page changed height.
+    fn draw(&mut self) {
+        let Some(layer) = self.layer.as_ref() else {
+            self.dirty = false;
+            return;
+        };
+        if !self.configured || self.width == 0 {
+            return;
+        }
+        let wanted = self.osk.preferred_height().ceil() as u32;
+        if wanted != self.height {
+            layer.set_size(0, wanted);
+            layer.set_exclusive_zone(wanted as i32);
+            layer.commit();
+            return; // Draw on the configure that follows.
+        }
+        self.dirty = false;
+        let scale = self.scale.max(1);
+        let (w, h) = (
+            (self.width as i32 * scale) as usize,
+            (self.height as i32 * scale) as usize,
+        );
+        self.pixels.resize(w * h, 0);
+        let mut target = Target {
+            pixels: &mut self.pixels,
+            width: w,
+            height: h,
+        };
+        render_osk(
+            &self.ctx,
+            &mut self.renderer,
+            &mut self.osk,
+            &mut target,
+            scale as f32,
+        );
+
+        let pool = match self.pool.as_mut() {
+            Some(p) => p,
+            None => match SlotPool::new(w * h * 4, &self.shm) {
+                Ok(p) => self.pool.insert(p),
+                Err(e) => {
+                    eprintln!("sweet-keyboard: cannot create a buffer pool: {e}");
+                    return;
+                }
+            },
+        };
+        let (buffer, canvas) = match pool.create_buffer(
+            w as i32,
+            h as i32,
+            (w * 4) as i32,
+            wl_shm::Format::Argb8888,
+        ) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("sweet-keyboard: cannot create a buffer: {e}");
+                return;
+            }
+        };
+        for (dst, px) in canvas.as_chunks_mut::<4>().0.iter_mut().zip(&self.pixels) {
+            dst.copy_from_slice(&px.to_le_bytes());
+        }
+        let surface = layer.wl_surface();
+        surface.set_buffer_scale(scale);
+        surface.damage_buffer(0, 0, w as i32, h as i32);
+        if let Err(e) = buffer.attach_to(surface) {
+            eprintln!("sweet-keyboard: cannot attach the buffer: {e}");
+            return;
+        }
+        layer.commit();
+    }
+}
+
+#[derive(Debug)]
+enum PointerKind {
+    Down,
+    Move,
+    Up,
+}
+
+impl CompositorHandler for App {
+    fn scale_factor_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        scale: i32,
+    ) {
+        if scale != self.scale {
+            self.scale = scale;
+            self.dirty = true;
+        }
+    }
+    fn transform_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: wl_output::Transform,
+    ) {
+    }
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
+    fn surface_enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
+    fn surface_leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
+}
+
+impl OutputHandler for App {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.outputs
+    }
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+}
+
+impl LayerShellHandler for App {
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
+        self.layer = None;
+        self.configured = false;
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &LayerSurface,
+        configure: LayerSurfaceConfigure,
+        _: u32,
+    ) {
+        let (w, h) = configure.new_size;
+        if w > 0 {
+            self.width = w;
+        }
+        self.height = if h > 0 {
+            h
+        } else {
+            self.osk.preferred_height().ceil() as u32
+        };
+        self.configured = true;
+        self.dirty = true;
+        self.draw();
+    }
+}
+
+impl SeatHandler for App {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seats
+    }
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn new_capability(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        cap: Capability,
+    ) {
+        if cap == Capability::Pointer && self.pointer.is_none() {
+            self.pointer = self.seats.get_pointer(qh, &seat).ok();
+        }
+        if cap == Capability::Touch && self.touch.is_none() {
+            self.touch = self.seats.get_touch(qh, &seat).ok();
+        }
+    }
+    fn remove_capability(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: wl_seat::WlSeat,
+        cap: Capability,
+    ) {
+        if cap == Capability::Pointer
+            && let Some(p) = self.pointer.take()
+        {
+            p.release();
+        }
+        if cap == Capability::Touch
+            && let Some(t) = self.touch.take()
+        {
+            t.release();
+        }
+    }
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+}
+
+impl PointerHandler for App {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
+        for e in events {
+            let (x, y) = e.position;
+            match e.kind {
+                PointerEventKind::Press { button: 0x110, .. } => {
+                    self.pointer_down = true;
+                    self.pointer_event(0, PointerKind::Down, x, y);
+                }
+                PointerEventKind::Release { button: 0x110, .. } => {
+                    self.pointer_down = false;
+                    self.pointer_event(0, PointerKind::Up, x, y);
+                }
+                PointerEventKind::Motion { .. } if self.pointer_down => {
+                    self.pointer_event(0, PointerKind::Move, x, y)
+                }
+                PointerEventKind::Leave { .. } if self.pointer_down => {
+                    self.pointer_down = false;
+                    self.osk.pointer_cancel(0);
+                    self.dirty = true;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl TouchHandler for App {
+    fn down(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_touch::WlTouch,
+        _: u32,
+        _: u32,
+        _: wl_surface::WlSurface,
+        id: i32,
+        position: (f64, f64),
+    ) {
+        self.pointer_event(
+            TOUCH_BASE + id as u64,
+            PointerKind::Down,
+            position.0,
+            position.1,
+        );
+    }
+    fn up(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_touch::WlTouch,
+        _: u32,
+        _: u32,
+        id: i32,
+    ) {
+        self.pointer_event(TOUCH_BASE + id as u64, PointerKind::Up, 0.0, 0.0);
+    }
+    fn motion(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_touch::WlTouch,
+        _: u32,
+        id: i32,
+        position: (f64, f64),
+    ) {
+        self.pointer_event(
+            TOUCH_BASE + id as u64,
+            PointerKind::Move,
+            position.0,
+            position.1,
+        );
+    }
+    fn shape(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_touch::WlTouch,
+        _: i32,
+        _: f64,
+        _: f64,
+    ) {
+    }
+    fn orientation(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_touch::WlTouch,
+        _: i32,
+        _: f64,
+    ) {
+    }
+    fn cancel(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_touch::WlTouch) {
+        self.osk.keyboard.pointer_cancel();
+        self.dirty = true;
+    }
+}
+
+impl ShmHandler for App {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
+    }
+}
+
+impl ProvidesRegistryState for App {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry
+    }
+    registry_handlers![OutputState, SeatState];
+}
+
+delegate_compositor!(App);
+delegate_output!(App);
+delegate_shm!(App);
+delegate_seat!(App);
+delegate_pointer!(App);
+delegate_touch!(App);
+delegate_layer!(App);
+delegate_registry!(App);
