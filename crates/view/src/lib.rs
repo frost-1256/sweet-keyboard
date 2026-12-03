@@ -6,6 +6,7 @@
 
 pub mod fonts;
 pub mod icons;
+pub mod soft;
 pub mod theme;
 
 use egui::{Color32, CornerRadius, FontId, Painter, Pos2, Rect, Stroke, pos2, vec2};

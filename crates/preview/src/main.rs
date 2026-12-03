@@ -4,6 +4,7 @@
 //! sweet-keyboard-preview [--theme N] [--english] [--composing] [--converting]
 //!                        [--candidates] [--page letters|symbols|more|numpad]
 //!                        [--press KEY] [--width DP] [--screenshot OUT.png]
+//!                        [--soft OUT.png [--scale PPP]]
 //! ```
 
 use std::path::PathBuf;
@@ -27,10 +28,16 @@ struct Args {
     press: Option<String>,
     width: Option<f32>,
     screenshot: Option<PathBuf>,
+    /// Render with the software renderer to this PNG instead of opening a window.
+    soft: Option<PathBuf>,
+    scale: f32,
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args::default();
+    let mut a = Args {
+        scale: 1.0,
+        ..Args::default()
+    };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().ok_or(format!("{name} needs a value"));
@@ -57,6 +64,12 @@ fn parse_args() -> Result<Args, String> {
                 )
             }
             "--screenshot" => a.screenshot = Some(value("--screenshot")?.into()),
+            "--soft" => a.soft = Some(value("--soft")?.into()),
+            "--scale" => {
+                a.scale = value("--scale")?
+                    .parse()
+                    .map_err(|e| format!("--scale: {e}"))?
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -82,16 +95,8 @@ impl App {
             }
             _ => eprintln!("no Japanese font found; kana will not show"),
         }
-        let mut kb = Keyboard::new(Options::default());
-        kb.set_english(args.english);
-        kb.set_state(args.composing, args.converting);
-        kb.set_undo_available(true);
-        let mut osk = Osk::new(kb, Theme::by_index(args.theme, false));
-        if args.candidates {
-            osk.set_candidates(sample_candidates());
-        }
-        let mut app = Self {
-            osk,
+        Self {
+            osk: build_osk(&args),
             start: Instant::now(),
             log: String::new(),
             theme_index: args.theme,
@@ -99,47 +104,11 @@ impl App {
             screenshot_requested: false,
             screenshot_done: Arc::default(),
             frames: 0,
-        };
-        if let Some(page) = args.page.as_deref() {
-            app.go_to_page(page);
         }
-        if let Some(label) = args.press.as_deref() {
-            app.press(label, args.width.unwrap_or(412.0));
-        }
-        app
     }
 
     fn now(&self) -> u64 {
         self.start.elapsed().as_millis() as u64
-    }
-
-    /// Taps the page keys that lead to `page`.
-    fn go_to_page(&mut self, page: &str) {
-        let path: &[Code] = match page {
-            "symbols" => &[Code::Symbols],
-            "more" => &[Code::Symbols, Code::MoreSymbols],
-            "numpad" => &[Code::Symbols, Code::Numpad],
-            _ => &[],
-        };
-        for &code in path {
-            self.osk
-                .keyboard
-                .layout(412.0, self.osk.keyboard.preferred_height());
-            if let Some((x, y)) = find(&self.osk.keyboard, |k| k.code == code) {
-                self.osk.keyboard.pointer_down(0, x, y, 0);
-                self.osk.keyboard.pointer_up(0, 10);
-            }
-        }
-    }
-
-    /// Holds down the key labeled `label`, to show its pressed look.
-    fn press(&mut self, label: &str, width: f32) {
-        self.osk
-            .keyboard
-            .layout(width, self.osk.keyboard.preferred_height());
-        if let Some((x, y)) = find(&self.osk.keyboard, |k| k.label == label) {
-            self.osk.keyboard.pointer_down(0, x, y, 0);
-        }
     }
 
     fn apply(&mut self, events: Vec<Event>) {
@@ -166,6 +135,81 @@ impl App {
                 self.log.drain(..cut);
             }
         }
+    }
+}
+
+/// The keyboard in the state the arguments ask for.
+fn build_osk(args: &Args) -> Osk {
+    let width = args.width.unwrap_or(412.0);
+    let mut kb = Keyboard::new(Options::default());
+    kb.set_english(args.english);
+    kb.set_state(args.composing, args.converting);
+    kb.set_undo_available(true);
+    let path: &[Code] = match args.page.as_deref() {
+        Some("symbols") => &[Code::Symbols],
+        Some("more") => &[Code::Symbols, Code::MoreSymbols],
+        Some("numpad") => &[Code::Symbols, Code::Numpad],
+        _ => &[],
+    };
+    for &code in path {
+        kb.layout(width, kb.preferred_height());
+        if let Some((x, y)) = find(&kb, |k| k.code == code) {
+            kb.pointer_down(0, x, y, 0);
+            kb.pointer_up(0, 10);
+        }
+    }
+    if let Some(label) = args.press.as_deref() {
+        kb.layout(width, kb.preferred_height());
+        if let Some((x, y)) = find(&kb, |k| k.label == label) {
+            kb.pointer_down(0, x, y, 0);
+        }
+    }
+    let mut osk = Osk::new(kb, Theme::by_index(args.theme, false));
+    if args.candidates {
+        osk.set_candidates(sample_candidates());
+    }
+    osk
+}
+
+/// Draws the keyboard with the software renderer into a PNG, without a window.
+fn render_soft(args: &Args, path: &std::path::Path) {
+    let ctx = egui::Context::default();
+    if let Some(font) = fonts::find(None) {
+        fonts::install(&ctx, &font);
+    }
+    let mut osk = build_osk(args);
+    let scale = args.scale;
+    let width = args.width.unwrap_or(412.0);
+    let (w, h) = (
+        (width * scale).round() as usize,
+        (osk.preferred_height() * scale).round() as usize,
+    );
+    let mut pixels = vec![0u32; w * h];
+    let mut renderer = sweet_keyboard_view::soft::SoftRenderer::default();
+    // The first frame loads the fonts; the second has the glyphs.
+    for _ in 0..5 {
+        let start = Instant::now();
+        let mut target = sweet_keyboard_view::soft::Target {
+            pixels: &mut pixels,
+            width: w,
+            height: h,
+        };
+        sweet_keyboard_view::soft::render_osk(&ctx, &mut renderer, &mut osk, &mut target, scale);
+        eprintln!("frame: {:?}", start.elapsed());
+    }
+    let bytes: Vec<u8> = pixels
+        .iter()
+        .flat_map(|&p| [(p >> 16) as u8, (p >> 8) as u8, p as u8, (p >> 24) as u8])
+        .collect();
+    match image::save_buffer(
+        path,
+        &bytes,
+        w as u32,
+        h as u32,
+        image::ExtendedColorType::Rgba8,
+    ) {
+        Ok(()) => eprintln!("saved {}", path.display()),
+        Err(e) => eprintln!("cannot save {}: {e}", path.display()),
     }
 }
 
@@ -318,6 +362,10 @@ fn main() -> eframe::Result {
             std::process::exit(2);
         }
     };
+    if let Some(path) = args.soft.clone() {
+        render_soft(&args, &path);
+        return Ok(());
+    }
     let width = args.width.unwrap_or(412.0);
     let height =
         STATUS_HEIGHT + Osk::new(Keyboard::default(), Theme::sweet(false)).preferred_height();

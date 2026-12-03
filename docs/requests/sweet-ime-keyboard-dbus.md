@@ -16,6 +16,16 @@
 - 確認済み: WSL の Ubuntu 24.04、fcitx5 5.1.7、私的な dbus-run-session 上のハーネス（ALL PASSED）と `cargo test`。
 - 未確認: dbus アドオンを無効にした状態での実行。実際の GTK / Qt アプリでの `Undo`。
 
+## 追加分: モードの取得と設定（`develop` のコミット `507cce0`、未 push）
+
+| 種類 | 名前 | シグネチャ | 内容 |
+|---|---|---|---|
+| メソッド | `GetMode` | `() → b` | 日本語モード（`sweet_is_open`）なら true |
+| メソッド | `SetMode` | `(b japanese) → b` | メニューのローマ字・直接入力と同じ切り替え。今と同じモードを指定しても true。直接入力にすると入力中の文字は確定する |
+| シグナル | `ModeChanged` | `(b japanese)` | 物理キー、メニュー、`SetMode` のどれでモードが変わっても送られる。activate と reset では必ず送られ、deactivate では false が送られる |
+
+- **注意:** fcitx5 の既定では `Zenkaku_Hankaku` が fcitx5 本体の切り替えキー（Trigger Input Method）になっている。そのため `Zenkaku_Hankaku` を送ると、Sweet IME のモードではなく IM そのもの（`keyboard-us` ⇔ `sweetime`）が切り替わる。OSK の地球儀キーは、Sweet IME では `SetMode` を使う。`Zenkaku_Hankaku` は、`SetMode` の無い古い Sweet IME と他のエンジン（Mozc など）のときの代わりに使う。この場合は IM の切り替えになる。
+
 ## 0. 決定事項（sweet-ime 側との合意）
 
 - 名前は案のまま（バス `org.fcitx.Fcitx5`、パス `/sweetime/keyboard`、インターフェース `io.github.sweetime.Keyboard1`）。
