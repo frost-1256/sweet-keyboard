@@ -2467,7 +2467,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "sweet-keyboard"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egui",
  "libc",
@@ -2485,7 +2485,7 @@ dependencies = [
 
 [[package]]
 name = "sweet-keyboard-config"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "sweet-keyboard-layout",
@@ -2496,7 +2496,7 @@ dependencies = [
 
 [[package]]
 name = "sweet-keyboard-fcitx"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "sweet-keyboard-layout",
  "zbus",
@@ -2504,11 +2504,11 @@ dependencies = [
 
 [[package]]
 name = "sweet-keyboard-layout"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "sweet-keyboard-preview"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "eframe",
  "image",
@@ -2518,7 +2518,7 @@ dependencies = [
 
 [[package]]
 name = "sweet-keyboard-settings"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "eframe",
  "egui",
@@ -2531,7 +2531,7 @@ dependencies = [
 
 [[package]]
 name = "sweet-keyboard-view"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egui",
  "sweet-keyboard-layout",
