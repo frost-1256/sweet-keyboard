@@ -1,0 +1,9 @@
+# Grant local desktop users (and the "input" group) write access to /dev/uinput
+# so Sweet Keyboard can send shortcuts (Ctrl+C, Shift+arrows, etc.) on Wayland
+# compositors like KDE Plasma (KWin) without permission dialogs or tray icons.
+#
+# Install:
+#   sudo install -Dm644 99-sweet-keyboard-uinput.rules /etc/udev/rules.d/99-sweet-keyboard-uinput.rules
+#   sudo udevadm control --reload-rules
+#   sudo udevadm trigger /dev/uinput
+KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", GROUP="input", TAG+="uaccess", OPTIONS+="static_node=uinput"

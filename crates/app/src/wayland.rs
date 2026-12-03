@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::{LayoutMode, Settings};
 use crate::portal::PortalKeyboard;
+use crate::uinput::UinputKeyboard;
 use crate::vkbd::{self, VirtualKeyboard};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
@@ -67,8 +68,11 @@ struct App {
     /// For shortcuts (keys with Ctrl, Alt, Super), which Fcitx5 would strip.
     vk_manager: Option<ZwpVirtualKeyboardManagerV1>,
     vk: Option<VirtualKeyboard>,
-    /// Fallback shortcut sender via XDG Desktop Portal when the compositor
-    /// does not expose `zwp_virtual_keyboard_manager_v1` (e.g. KDE Plasma).
+    /// Kernel virtual keyboard (`/dev/uinput`) used when `vk_manager` is not
+    /// exposed (e.g. KDE Plasma) and `/dev/uinput` is writable: zero dialogs.
+    uinput: Option<UinputKeyboard>,
+    /// Fallback shortcut sender via XDG Desktop Portal when neither
+    /// `zwp_virtual_keyboard_manager_v1` nor `/dev/uinput` is available.
     portal: Option<PortalKeyboard>,
     /// Until this time (ms) a Hide from Fcitx5 follows our own shortcut
     /// key, which it took for a physical key press: stay shown.
@@ -130,6 +134,22 @@ pub fn run(options: Settings) -> Result<(), Box<dyn Error>> {
     }
     let osk = Osk::new(keyboard, Theme::by_index(options.theme, false));
 
+    let vk_manager = globals.bind(&qh, 1..=1, ()).ok();
+    let uinput = if vk_manager.is_none() {
+        match UinputKeyboard::open() {
+            Ok(kb) => {
+                debug!("using /dev/uinput for shortcuts");
+                Some(kb)
+            }
+            Err(e) => {
+                debug!("/dev/uinput unavailable ({e}); will fall back to RemoteDesktop portal");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     let mut app = App {
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &qh),
@@ -139,8 +159,9 @@ pub fn run(options: Settings) -> Result<(), Box<dyn Error>> {
             format!("the compositor has no wlr-layer-shell ({e}); sweet-keyboard needs a Wayland compositor with it (KDE Plasma, sway, Hyprland, ...)")
         })?,
         shm: Shm::bind(&globals, &qh)?,
-        vk_manager: globals.bind(&qh, 1..=1, ()).ok(),
+        vk_manager,
         vk: None,
+        uinput,
         portal: None,
         direct_until: Arc::new(AtomicU64::new(0)),
         qh: qh.clone(),
@@ -295,9 +316,10 @@ impl App {
         }
     }
 
-    /// Sends a shortcut through the virtual keyboard, or falls back to the
-    /// XDG Desktop Portal `RemoteDesktop` interface when the compositor does
-    /// not expose `zwp_virtual_keyboard_manager_v1` (such as KDE Plasma).
+    /// Sends a shortcut through:
+    /// 1. `zwp_virtual_keyboard_v1` (wlroots compositors such as sway/Hyprland),
+    /// 2. `/dev/uinput` (dialog-free on KDE Plasma when permitted by udev),
+    /// 3. XDG Desktop Portal `RemoteDesktop` (zero-config fallback).
     fn send_direct(&mut self, keysym: u32, state: u32) -> bool {
         if self.vk.is_none()
             && let (Some(manager), Some(seat)) =
@@ -310,6 +332,8 @@ impl App {
         }
         let sent = if let Some(vk) = self.vk.as_ref() {
             vk.send(keysym, state)
+        } else if let Some(uinput) = self.uinput.as_mut() {
+            uinput.send(keysym, state)
         } else {
             let start = self.start;
             let direct_until = Arc::clone(&self.direct_until);

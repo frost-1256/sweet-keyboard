@@ -160,7 +160,18 @@ sweet-keyboard toggle
   - `Fn + Esc` → `` ` ``（Shift 併用で `~`）
   - `Fn + ⌫` → `Delete`（長押しリピート対応）
   - `Fn + ← / → / ↑ / ↓` → `Home` / `End` / `PgUp` / `PgDn`
-- **ショートカットの送信**: Fcitx5 の Wayland フロントエンドが転送キーの修飾状態を落とす制約を避けるため、Ctrl / Alt / Super 付きキーおよび Shift+矢印 / Shift+Tab は `zwp_virtual_keyboard_v1` 経由で直接送信します。KDE Plasma など `zwp_virtual_keyboard_v1` を一般クライアントに公開しないコンポジタでは、自動的に XDG Desktop Portal（`org.freedesktop.portal.RemoteDesktop`）へフォールバックします（初回のみ許可ダイアログが表示され、トークンは `~/.local/state/sweet-keyboard/portal-token` に保存されて 2 回目以降はダイアログなしで動作します）。
+- **ショートカットの送信**: Fcitx5 の Wayland フロントエンドが転送キーの修飾状態を落とす制約を避けるため、Ctrl / Alt / Super 付きキーおよび Shift+矢印 / Shift+Tab は次の優先順で直接送信します。
+  1. **`zwp_virtual_keyboard_v1`**（sway / Hyprland などの wlroots 系）
+  2. **`/dev/uinput`**（KDE Plasma など `zwp_virtual_keyboard_v1` が無い環境向け。許可ダイアログ・トレイアイコンなし）
+  3. **XDG Desktop Portal `RemoteDesktop`**（`/dev/uinput` の権限が無い場合のフォールバック。初回のみ許可ダイアログが表示され、トークンを `~/.local/state/sweet-keyboard/portal-token` に保存）
+
+KDE Plasma などで許可ダイアログやトレイアイコンを一切出さずにショートカットを使いたい場合は、同梱の udev ルールをインストールしてください。
+
+```sh
+sudo install -Dm644 data/99-sweet-keyboard-uinput.rules /etc/udev/rules.d/99-sweet-keyboard-uinput.rules
+sudo udevadm control --reload-rules
+sudo udevadm trigger /dev/uinput
+```
 
 ## 開発・テスト
 
