@@ -121,18 +121,23 @@ dbus-run-session -- sh -c '
     out=$1; tmp=$2; bin=$3; steps=$4
     WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
         sway -c "$tmp/config/sway/config" >"$out/sway.log" 2>&1 &
+    sway_pid=$!
     for i in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/wayland-1" ] && break; sleep 0.2; done
     export WAYLAND_DISPLAY=wayland-1
     fcitx5 >"$out/fcitx5.log" 2>&1 &
+    fcitx_pid=$!
     sleep 2
     foot -o "main.font=Noto Sans Mono CJK JP:size=14" sh -c "cat > $out/typed.txt" >"$out/foot.log" 2>&1 &
+    foot_pid=$!
     sleep 2
     "$bin/sweet-keyboard" --show >"$out/osk.log" 2>&1 &
+    osk_pid=$!
     sleep 2
     eval "set -- $steps"
     "$bin/examples/vtap" 1024 768 "$@" >"$out/vtap.log" 2>&1
-    pkill -f "$bin/sweet-keyboard"; pkill foot; pkill fcitx5; pkill mozc_server; pkill sway
-    wait 2>/dev/null
+    kill "$osk_pid" "$foot_pid" "$fcitx_pid" "$sway_pid" 2>/dev/null || true
+    pkill -x mozc_server 2>/dev/null || true
+    wait 2>/dev/null || true
 ' sh "$out" "$tmp" "$bin" "$steps"
 
 echo "typed: $(cat "$out/typed.txt" 2>/dev/null | head -1)"

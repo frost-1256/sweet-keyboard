@@ -37,6 +37,19 @@ pub const NAMES: [&str; 9] = [
     "Dracula",
 ];
 
+/// ASCII slugs for config files and CLI arguments, in [`Theme::by_index`] order.
+pub const SLUGS: [&str; 9] = [
+    "auto",
+    "sweet-light",
+    "sweet-dark",
+    "material",
+    "sakura",
+    "matcha",
+    "midnight",
+    "lavender",
+    "dracula",
+];
+
 const fn rgb(c: u32) -> Color32 {
     Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
 }
@@ -46,6 +59,38 @@ const fn with_alpha(c: u32, a: u8) -> Color32 {
 }
 
 impl Theme {
+    /// Resolves a theme by index (`"0"`..`"8"`), ASCII slug (e.g. `"sweet-dark"`,
+    /// `"dracula"`), or display name from [`NAMES`].
+    pub fn index_from_str(s: &str) -> Option<usize> {
+        let trimmed = s.trim();
+        if let Ok(n) = trimmed.parse::<usize>() {
+            return (n < NAMES.len()).then_some(n);
+        }
+        if let Some(i) = NAMES
+            .iter()
+            .position(|&name| name.eq_ignore_ascii_case(trimmed))
+        {
+            return Some(i);
+        }
+        let norm: String = trimmed
+            .chars()
+            .filter(|c| !matches!(c, ' ' | '-' | '_'))
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        match norm.as_str() {
+            "auto" | "sweet" | "system" => Some(0),
+            "light" | "sweetlight" => Some(1),
+            "dark" | "sweetdark" => Some(2),
+            "material" | "material3" => Some(3),
+            "sakura" => Some(4),
+            "matcha" => Some(5),
+            "midnight" => Some(6),
+            "lavender" => Some(7),
+            "dracula" => Some(8),
+            _ => None,
+        }
+    }
+
     /// The theme at `index` in [`NAMES`]; `system_dark` picks Sweet's variant.
     pub fn by_index(index: usize, system_dark: bool) -> Self {
         match index {
@@ -164,5 +209,24 @@ impl Theme {
         t.radius = 10.0;
         t.pressed_radius = 10.0;
         t
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_indices_slugs_and_names() {
+        for (i, slug) in SLUGS.iter().enumerate() {
+            assert_eq!(Theme::index_from_str(slug), Some(i));
+            assert_eq!(Theme::index_from_str(&i.to_string()), Some(i));
+            assert_eq!(Theme::index_from_str(NAMES[i]), Some(i));
+        }
+        assert_eq!(Theme::index_from_str("Sweet_Dark"), Some(2));
+        assert_eq!(Theme::index_from_str("Material 3"), Some(3));
+        assert_eq!(Theme::index_from_str("DRACULA"), Some(8));
+        assert_eq!(Theme::index_from_str("9"), None);
+        assert_eq!(Theme::index_from_str("unknown"), None);
     }
 }

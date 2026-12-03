@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Sweet Keyboard
+GenericName=On-Screen Keyboard
+Comment=On-screen keyboard for Fcitx5 (Sweet IME / Mozc)
+Comment[ja]=Fcitx5 向けオンスクリーンキーボード（Sweet IME / Mozc 対応）
+Exec=sweet-keyboard
+Icon=input-keyboard
+Terminal=false
+Categories=Utility;Accessibility;
+StartupNotify=false
+X-GNOME-Autostart-enabled=true

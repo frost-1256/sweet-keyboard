@@ -9,9 +9,13 @@ description = "On-screen keyboard for Fcitx5, made for Sweet IME"
 name = "sweet-keyboard"
 path = "src/main.rs"
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[dependencies]
 sweet-keyboard-layout.workspace = true
 sweet-keyboard-view.workspace = true
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
 sweet-keyboard-fcitx.workspace = true
 egui.workspace = true
 smithay-client-toolkit = { version = "0.20", default-features = false, features = ["calloop"] }

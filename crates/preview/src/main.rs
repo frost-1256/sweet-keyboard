@@ -48,9 +48,9 @@ fn parse_args() -> Result<Args, String> {
         let mut value = |name: &str| it.next().ok_or(format!("{name} needs a value"));
         match arg.as_str() {
             "--theme" => {
-                a.theme = value("--theme")?
-                    .parse()
-                    .map_err(|e| format!("--theme: {e}"))?
+                let raw = value("--theme")?;
+                a.theme = Theme::index_from_str(&raw)
+                    .ok_or_else(|| format!("--theme: unknown theme {raw:?}"))?;
             }
             "--english" => a.english = true,
             "--composing" => a.composing = true,

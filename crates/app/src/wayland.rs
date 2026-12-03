@@ -3,10 +3,10 @@
 //! `wl_shm` buffers. It redraws only when something changed.
 
 use std::error::Error;
-use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+use crate::config::{LayoutMode, Settings};
 use crate::vkbd::{self, VirtualKeyboard};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
@@ -41,14 +41,6 @@ use sweet_keyboard_view::soft::{SoftRenderer, Target, render_osk};
 use sweet_keyboard_view::{Candidates, Event, Osk, Theme, fonts};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1;
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1;
-
-#[derive(Default)]
-pub struct Options {
-    /// Show the keyboard at start (and switch Fcitx5 to on-screen keyboard mode).
-    pub show: bool,
-    pub theme: usize,
-    pub font: Option<PathBuf>,
-}
 
 /// The mouse is one pointer; touches use their ids plus this.
 const TOUCH_BASE: u64 = 1;
@@ -101,7 +93,7 @@ struct App {
     guess: Guess,
 }
 
-pub fn run(options: Options) -> Result<(), Box<dyn Error>> {
+pub fn run(options: Settings) -> Result<(), Box<dyn Error>> {
     let conn = Connection::connect_to_env()?;
     let (globals, queue) = registry_queue_init(&conn)?;
     let qh = queue.handle();
@@ -123,10 +115,14 @@ pub fn run(options: Options) -> Result<(), Box<dyn Error>> {
             eprintln!("sweet-keyboard: font {}", path.display())
         }
         _ => eprintln!(
-            "sweet-keyboard: no Japanese font found (install Noto Sans CJK or pass --font)"
+            "sweet-keyboard: no Japanese font found (install Noto Sans CJK or set font in config.toml)"
         ),
     }
-    let osk = Osk::new(Keyboard::default(), Theme::by_index(options.theme, false));
+    let mut keyboard = Keyboard::new(options.keyboard);
+    if options.layout == LayoutMode::Pc {
+        keyboard.set_pc(true);
+    }
+    let osk = Osk::new(keyboard, Theme::by_index(options.theme, false));
 
     let mut app = App {
         registry: RegistryState::new(&globals),

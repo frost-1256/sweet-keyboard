@@ -179,7 +179,7 @@ eframe（winit）は layer-shell に対応していないので、**Wayland は�
 | UI 描画 | `egui` 0.37（Sweet IME 設定アプリと同じバージョン）。Painter で描き、自前のソフトウェアレンダラで画素にする |
 | Wayland + layer-shell | `smithay-client-toolkit` 0.20（`wlr-layer-shell`, seat/touch/pointer, `wl_shm`, calloop） |
 | D-Bus | `zbus` 5（pure Rust。サービス公開と呼び出しの両方） |
-| 設定 | 未実装。`serde` + `toml`（`~/.config/sweet-keyboard/config.toml`）の予定 |
+| 設定 | `serde` + `toml`（`~/.config/sweet-keyboard/config.toml`、`data/config.example.toml`）。CLI 引数で上書き可能 |
 
 - Wayland 側の統合は、SCTK のポインタ/タッチのイベントを `Osk` に直接渡す。egui の `RawInput` は経由しない。
 - 画面スケールは、整数の `wl_surface` スケールを `pixels_per_point` に反映する。fractional-scale は未対応。

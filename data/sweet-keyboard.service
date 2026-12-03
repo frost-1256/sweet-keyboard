@@ -1,0 +1,13 @@
+[Unit]
+Description=Sweet Keyboard (On-screen keyboard for Fcitx5)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/sweet-keyboard
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

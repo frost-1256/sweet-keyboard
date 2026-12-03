@@ -1,0 +1,349 @@
+//! Configuration file (`~/.config/sweet-keyboard/config.toml`) and resolved
+//! startup settings.
+
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use sweet_keyboard_layout::Options as LayoutOptions;
+use sweet_keyboard_view::Theme;
+
+const MIN_ROW_HEIGHT: f32 = 24.0;
+const MAX_ROW_HEIGHT: f32 = 120.0;
+const MIN_PUNCTUATION_WIDTH: f32 = 0.5;
+const MAX_PUNCTUATION_WIDTH: f32 = 2.0;
+
+/// Which keyboard layout to show at startup.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutMode {
+    #[default]
+    Phone,
+    Pc,
+}
+
+impl LayoutMode {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "phone" | "qwerty" => Some(Self::Phone),
+            "pc" => Some(Self::Pc),
+            _ => None,
+        }
+    }
+}
+
+/// Theme value in `config.toml`: either a name (`"sweet-dark"`, `"dracula"`)
+/// or an index (`0`..`8`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum ThemeSpec {
+    Name(String),
+    Index(usize),
+}
+
+impl ThemeSpec {
+    pub fn resolve(&self) -> Result<usize, String> {
+        match self {
+            Self::Name(s) => Theme::index_from_str(s)
+                .ok_or_else(|| format!("unknown theme {s:?} (valid: {})", valid_themes())),
+            Self::Index(i) => {
+                if *i < sweet_keyboard_view::theme::NAMES.len() {
+                    Ok(*i)
+                } else {
+                    Err(format!(
+                        "theme index {i} is out of range (0..{})",
+                        sweet_keyboard_view::theme::NAMES.len() - 1
+                    ))
+                }
+            }
+        }
+    }
+}
+
+pub fn valid_themes() -> String {
+    sweet_keyboard_view::theme::SLUGS.join(", ")
+}
+
+/// Raw contents of `config.toml`. Every field is optional.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FileConfig {
+    pub theme: Option<ThemeSpec>,
+    pub layout: Option<LayoutMode>,
+    pub row_height: Option<f32>,
+    pub number_row: Option<bool>,
+    pub punctuation_width: Option<f32>,
+    pub font: Option<PathBuf>,
+}
+
+/// Command-line overrides applied on top of [`FileConfig`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CliOverrides {
+    pub show: bool,
+    pub config: Option<PathBuf>,
+    pub theme: Option<String>,
+    pub layout: Option<LayoutMode>,
+    pub font: Option<PathBuf>,
+}
+
+/// Resolved settings passed to the Wayland app.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    /// Show the keyboard at start (and switch Fcitx5 to on-screen keyboard mode).
+    pub show: bool,
+    pub theme: usize,
+    pub layout: LayoutMode,
+    pub keyboard: LayoutOptions,
+    pub font: Option<PathBuf>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            show: false,
+            theme: 0,
+            layout: LayoutMode::Phone,
+            keyboard: LayoutOptions::default(),
+            font: None,
+        }
+    }
+}
+
+/// `$XDG_CONFIG_HOME/sweet-keyboard/config.toml`, falling back to
+/// `$HOME/.config/sweet-keyboard/config.toml`.
+pub fn default_path() -> Option<PathBuf> {
+    default_path_from(
+        std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+}
+
+fn default_path_from(
+    xdg_config_home: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    if let Some(xdg) = xdg_config_home.filter(|v| !v.is_empty()) {
+        return Some(Path::new(xdg).join("sweet-keyboard").join("config.toml"));
+    }
+    home.filter(|v| !v.is_empty())
+        .map(|h| Path::new(h).join(".config/sweet-keyboard/config.toml"))
+}
+
+/// Parses a `config.toml` string.
+pub fn parse_toml(src: &str) -> Result<FileConfig, String> {
+    toml::from_str(src).map_err(|e| e.to_string())
+}
+
+/// Loads and merges `config.toml` with CLI overrides.
+///
+/// If `--config` was given, missing or invalid files return an error.
+/// Otherwise a missing default file is ignored, and a broken default file
+/// logs a warning to stderr and falls back to defaults so the user is never
+/// locked out of typing.
+pub fn resolve(cli: &CliOverrides) -> Result<Settings, String> {
+    let home = std::env::var_os("HOME");
+    if let Some(path) = cli.config.as_deref() {
+        let src = std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read config {}: {e}", path.display()))?;
+        let file =
+            parse_toml(&src).map_err(|e| format!("invalid config {}: {e}", path.display()))?;
+        return merge(&file, cli, home.as_deref())
+            .map_err(|e| format!("invalid config {}: {e}", path.display()));
+    }
+    if let Some(path) = default_path().filter(|p| p.is_file()) {
+        match std::fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|s| parse_toml(&s))
+            .and_then(|file| {
+                // Validate file values on their own first so CLI flag errors still fail.
+                merge(&file, &CliOverrides::default(), home.as_deref())?;
+                Ok(file)
+            }) {
+            Ok(file) => return merge(&file, cli, home.as_deref()),
+            Err(e) => eprintln!(
+                "sweet-keyboard: ignoring invalid config {}: {e}",
+                path.display()
+            ),
+        }
+    }
+    merge(&FileConfig::default(), cli, home.as_deref())
+}
+
+fn merge(
+    file: &FileConfig,
+    cli: &CliOverrides,
+    home: Option<&std::ffi::OsStr>,
+) -> Result<Settings, String> {
+    let theme = if let Some(raw) = cli.theme.as_deref() {
+        Theme::index_from_str(raw)
+            .ok_or_else(|| format!("unknown --theme {raw:?} (valid: {})", valid_themes()))?
+    } else if let Some(spec) = file.theme.as_ref() {
+        spec.resolve()?
+    } else {
+        0
+    };
+
+    let layout = cli.layout.or(file.layout).unwrap_or_default();
+
+    let mut keyboard = LayoutOptions::default();
+    if let Some(h) = file.row_height {
+        if !h.is_finite() {
+            return Err("row_height must be a finite number".into());
+        }
+        keyboard.row_height = h.clamp(MIN_ROW_HEIGHT, MAX_ROW_HEIGHT);
+    }
+    if let Some(nr) = file.number_row {
+        keyboard.number_row = nr;
+    }
+    if let Some(pw) = file.punctuation_width {
+        if !pw.is_finite() {
+            return Err("punctuation_width must be a finite number".into());
+        }
+        keyboard.punctuation_width = pw.clamp(MIN_PUNCTUATION_WIDTH, MAX_PUNCTUATION_WIDTH);
+    }
+
+    let font = cli
+        .font
+        .clone()
+        .or_else(|| file.font.clone())
+        .map(|p| expand_tilde(p, home));
+
+    Ok(Settings {
+        show: cli.show,
+        theme,
+        layout,
+        keyboard,
+        font,
+    })
+}
+
+fn expand_tilde(path: PathBuf, home: Option<&std::ffi::OsStr>) -> PathBuf {
+    let Some(home) = home.filter(|v| !v.is_empty()) else {
+        return path;
+    };
+    let Some(s) = path.to_str() else {
+        return path;
+    };
+    if let Some(rest) = s.strip_prefix("~/") {
+        return Path::new(home).join(rest);
+    }
+    path
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use super::*;
+
+    #[test]
+    fn empty_toml_uses_defaults() {
+        let file = parse_toml("").unwrap();
+        let settings = merge(&file, &CliOverrides::default(), None).unwrap();
+        assert_eq!(settings, Settings::default());
+    }
+
+    #[test]
+    fn full_toml_parses_and_merges() {
+        let src = r#"
+theme = "dracula"
+layout = "pc"
+row_height = 64.0
+number_row = true
+punctuation_width = 1.35
+font = "~/fonts/MyFont.ttf"
+"#;
+        let file = parse_toml(src).unwrap();
+        let settings = merge(&file, &CliOverrides::default(), Some(OsStr::new("/home/u"))).unwrap();
+        assert_eq!(settings.theme, 8);
+        assert_eq!(settings.layout, LayoutMode::Pc);
+        assert_eq!(settings.keyboard.row_height, 64.0);
+        assert!(settings.keyboard.number_row);
+        assert_eq!(settings.keyboard.punctuation_width, 1.35);
+        assert_eq!(
+            settings.font.as_deref(),
+            Some(Path::new("/home/u/fonts/MyFont.ttf"))
+        );
+    }
+
+    #[test]
+    fn numeric_theme_and_japanese_theme_work() {
+        let f1 = parse_toml("theme = 4").unwrap();
+        assert_eq!(merge(&f1, &CliOverrides::default(), None).unwrap().theme, 4);
+
+        let f2 = parse_toml("theme = '抹茶'").unwrap();
+        assert_eq!(merge(&f2, &CliOverrides::default(), None).unwrap().theme, 5);
+    }
+
+    #[test]
+    fn cli_overrides_file_values() {
+        let file = parse_toml(
+            r#"
+theme = "sakura"
+layout = "pc"
+font = "/a/font.ttf"
+"#,
+        )
+        .unwrap();
+        let cli = CliOverrides {
+            show: true,
+            theme: Some("midnight".into()),
+            layout: Some(LayoutMode::Phone),
+            font: Some(PathBuf::from("/b/font.ttf")),
+            config: None,
+        };
+        let settings = merge(&file, &cli, None).unwrap();
+        assert!(settings.show);
+        assert_eq!(settings.theme, 6);
+        assert_eq!(settings.layout, LayoutMode::Phone);
+        assert_eq!(settings.font.as_deref(), Some(Path::new("/b/font.ttf")));
+    }
+
+    #[test]
+    fn clamps_extreme_dimensions() {
+        let file = parse_toml("row_height = 5.0\npunctuation_width = 9.0").unwrap();
+        let settings = merge(&file, &CliOverrides::default(), None).unwrap();
+        assert_eq!(settings.keyboard.row_height, MIN_ROW_HEIGHT);
+        assert_eq!(settings.keyboard.punctuation_width, MAX_PUNCTUATION_WIDTH);
+    }
+
+    #[test]
+    fn rejects_unknown_fields_and_bad_theme() {
+        assert!(parse_toml("row_heigh = 50").is_err());
+
+        let file = parse_toml("theme = 'nope'").unwrap();
+        assert!(merge(&file, &CliOverrides::default(), None).is_err());
+
+        let file = parse_toml("theme = 99").unwrap();
+        assert!(merge(&file, &CliOverrides::default(), None).is_err());
+    }
+
+    #[test]
+    fn example_config_file_parses_cleanly() {
+        let src = include_str!("../../../data/config.example.toml");
+        let file = parse_toml(src).unwrap();
+        let settings = merge(&file, &CliOverrides::default(), None).unwrap();
+        assert_eq!(settings.theme, 1);
+        assert_eq!(settings.layout, LayoutMode::Phone);
+        assert_eq!(settings.keyboard, LayoutOptions::default());
+        assert_eq!(settings.font, None);
+    }
+
+    #[test]
+    fn xdg_config_path_resolution() {
+        assert_eq!(
+            default_path_from(Some(OsStr::new("/xdg")), Some(OsStr::new("/home/u"))),
+            Some(PathBuf::from("/xdg/sweet-keyboard/config.toml"))
+        );
+        assert_eq!(
+            default_path_from(Some(OsStr::new("")), Some(OsStr::new("/home/u"))),
+            Some(PathBuf::from("/home/u/.config/sweet-keyboard/config.toml"))
+        );
+        assert_eq!(
+            default_path_from(None, Some(OsStr::new("/home/u"))),
+            Some(PathBuf::from("/home/u/.config/sweet-keyboard/config.toml"))
+        );
+        assert_eq!(default_path_from(None, None), None);
+    }
+}

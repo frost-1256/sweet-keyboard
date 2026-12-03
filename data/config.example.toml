@@ -1,0 +1,37 @@
+# Sweet Keyboard の設定ファイル例
+# 配置先: ~/.config/sweet-keyboard/config.toml
+# （$XDG_CONFIG_HOME が設定されている場合は $XDG_CONFIG_HOME/sweet-keyboard/config.toml）
+#
+# すべての項目は省略可能で、省略した項目は既定値が使われます。
+# コマンドライン引数（--theme / --layout / --pc / --font）が指定された場合はそちらが優先されます。
+
+# テーマ名または番号 (0〜8)
+#   "auto" (0): Sweet（現状はライト相当）
+#   "sweet-light" (1): Sweet ライト
+#   "sweet-dark"  (2): Sweet ダーク
+#   "material"    (3): Material 3
+#   "sakura"      (4): さくら
+#   "matcha"      (5): 抹茶
+#   "midnight"    (6): ミッドナイト
+#   "lavender"    (7): ラベンダー
+#   "dracula"     (8): Dracula
+theme = "sweet-light"
+
+# 起動時の配列: "phone"（スマホ風 QWERTY）または "pc"（US PC 配列）
+# キーボード上部のツールバーのアイコンからいつでも切り替えられます。
+layout = "phone"
+
+# 行の高さ (dp)。スマホ配列の既定は 58.0（小さめ 53.0、大きめ 64.0 など、範囲 24.0〜120.0）
+# PC 配列ではこの値のおよそ 0.85 倍の高さになります。
+row_height = 58.0
+
+# スマホ配列で英字の上に数字の段を常時表示するか (true / false)
+# false のときは上段キーの長押しで数字を入力できます。
+number_row = false
+
+# スマホ配列の句読点キー（、。）の幅倍率（既定 1.0、狭め 0.85、広め 1.35 など、範囲 0.5〜2.0）
+punctuation_width = 1.0
+
+# 日本語フォントファイルのパス（~ はホームディレクトリに展開されます）
+# 省略時は Noto Sans CJK などを自動検索します。
+# font = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
