@@ -13,6 +13,7 @@ pub const DOWN: u32 = 0xff54;
 pub const PAGE_UP: u32 = 0xff55;
 pub const PAGE_DOWN: u32 = 0xff56;
 pub const END: u32 = 0xff57;
+pub const INSERT: u32 = 0xff63;
 pub const DELETE: u32 = 0xffff;
 /// F1; F2 to F12 follow it.
 pub const F1: u32 = 0xffbe;

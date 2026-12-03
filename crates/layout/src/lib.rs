@@ -5,7 +5,7 @@
 //! There are two layouts: the phone layout, whose pages, sizes and touch
 //! behavior follow the Android keyboard of Sweet IME
 //! (`android/app/src/io/github/sweetime/KeyboardView.java`), and the PC
-//! layout ([`pc`]) with Esc, Tab, Ctrl, Alt, Super, Fn and arrows.
+//! layout ([`pc`]): the US layout of a desktop keyboard.
 //! Geometry is in density-independent pixels (dp); the view scales it.
 
 pub mod keysym;
@@ -99,10 +99,12 @@ pub enum Code {
     Char(char),
     /// A character of the symbol and number pages, typed as it is.
     Symbol(char),
-    /// A key sent as this keysym (Esc, Tab, Delete, ↑, ↓).
+    /// A key sent as this keysym (Esc, Tab, F1, Delete, ↑, ↓ …).
     Special(u32),
     Modifier(Modifier),
-    /// Turns the digits into F1 to F12 and the arrows into Home, End, PgUp and PgDn.
+    /// Caps Lock on the PC layout (a double tap of Shift on the phone layout).
+    CapsLock,
+    /// The PC layout's Fn: the next key types its [`pc::with_fn`] key.
     Fn,
     Shift,
     Backspace,
@@ -162,6 +164,7 @@ impl Key {
                     | Code::Letters
                     | Code::Enter
                     | Code::Modifier(_)
+                    | Code::CapsLock
                     | Code::Fn
             )
     }
@@ -182,7 +185,13 @@ impl Key {
             Code::Backspace
                 | Code::Left
                 | Code::Right
-                | Code::Special(keysym::UP | keysym::DOWN | keysym::DELETE)
+                | Code::Special(
+                    keysym::UP
+                        | keysym::DOWN
+                        | keysym::DELETE
+                        | keysym::PAGE_UP
+                        | keysym::PAGE_DOWN
+                )
         )
     }
 }
@@ -262,8 +271,10 @@ impl Output {
 
 /// A long press types the hint after this long.
 pub const LONG_PRESS_MS: u64 = 350;
-/// Two taps of Shift (or Ctrl, Alt, Super, Fn) within this long lock it.
+/// Two taps of Shift (or Ctrl, Alt, Super) within this long lock it.
 pub const DOUBLE_TAP_MS: u64 = 350;
+/// Row height of the PC layout relative to [`Options::row_height`].
+pub const PC_ROW_SCALE: f32 = 0.85;
 /// The first repeat of a held key comes after this long.
 pub const REPEAT_DELAY_MS: u64 = 400;
 /// The space bar moves the caret one character per this many dp of swipe.
@@ -383,11 +394,13 @@ impl Keyboard {
         self.fn_key
     }
 
-    /// `k` is a sticky key locked by a double tap (drawn with a mark).
+    /// `k` is locked: Ctrl, Alt, Super or Fn after a double tap, or Caps
+    /// Lock (drawn with a mark).
     pub fn is_locked(&self, k: &Key) -> bool {
         match k.code {
             Code::Modifier(m) => self.modifier(m) == Latch::Locked,
             Code::Fn => self.fn_key == Latch::Locked,
+            Code::CapsLock => self.caps_lock,
             _ => false,
         }
     }
@@ -449,9 +462,15 @@ impl Keyboard {
         if self.pc { Page::Pc } else { Page::Letters }
     }
 
-    /// The height the keyboard wants in dp.
+    /// The height the keyboard wants in dp. The PC layout has six rows,
+    /// so its rows are lower.
     pub fn preferred_height(&self) -> f32 {
-        self.rows.len() as f32 * self.options.row_height + 8.0
+        let row = if self.page == Page::Pc {
+            self.options.row_height * PC_ROW_SCALE
+        } else {
+            self.options.row_height
+        };
+        self.rows.len() as f32 * row + 8.0
     }
 
     fn build(&mut self) {
@@ -645,18 +664,37 @@ impl Keyboard {
         let text = |s: &str| Face::Text(s.to_owned());
         if self.page == Page::Pc {
             if self.fn_key.on()
-                && let Some((label, _)) = pc::with_fn(k.code)
+                && let Some(code) = pc::with_fn(k.code)
             {
-                return Face::Text(label);
+                if let Code::Char(c) = code
+                    && self.shift
+                {
+                    return Face::Text(pc::shifted(c).unwrap_or(c).to_string());
+                }
+                if let Some(label) = pc::fn_label(code) {
+                    return Face::Text(label);
+                }
             }
             match k.code {
-                Code::Char(c) if self.upper() => {
-                    let s = pc::shifted(c).unwrap_or(c.to_ascii_uppercase());
+                // Caps Lock capitalizes letters only, as on a real keyboard.
+                Code::Char(c) => {
+                    let s = if c.is_ascii_lowercase() {
+                        if self.shift != self.caps_lock {
+                            c.to_ascii_uppercase()
+                        } else {
+                            c
+                        }
+                    } else if self.shift {
+                        pc::shifted(c).unwrap_or(c)
+                    } else {
+                        c
+                    };
                     return Face::Text(s.to_string());
                 }
-                Code::Char(_) => return text(k.label),
                 Code::Special(keysym::UP) => return Face::Icon(Icon::Up),
                 Code::Special(keysym::DOWN) => return Face::Icon(Icon::Down),
+                Code::Shift if self.shift => return Face::Icon(Icon::ShiftOn),
+                Code::Shift => return Face::Icon(Icon::Shift),
                 _ => {}
             }
         }
@@ -691,22 +729,26 @@ impl Keyboard {
         }
     }
 
-    /// Drawn in the accent color: Enter, and Shift, Ctrl, Alt, Super and Fn while on.
+    /// Drawn in the accent color: Enter, and Shift, Caps Lock, Ctrl, Alt,
+    /// Super and Fn while on.
     pub fn is_on(&self, k: &Key) -> bool {
         match k.code {
             Code::Enter => true,
+            Code::Shift if self.page == Page::Pc => self.shift,
             Code::Shift => self.upper(),
+            Code::CapsLock => self.caps_lock,
             Code::Modifier(m) => self.modifier(m).on(),
             Code::Fn => self.fn_key.on(),
             _ => false,
         }
     }
 
-    /// Drawn as a pill: Enter and the page keys.
+    /// Drawn as a pill: Enter and the page keys of the phone layout.
     pub fn is_pill(&self, k: &Key) -> bool {
-        k.code == Code::Enter
-            || k.code == Code::Letters
-            || (k.code == Code::Symbols && self.page == Page::Letters)
+        self.page != Page::Pc
+            && (k.code == Code::Enter
+                || k.code == Code::Letters
+                || (k.code == Code::Symbols && self.page == Page::Letters))
     }
 
     // ---- Touch -------------------------------------------------------
@@ -876,27 +918,49 @@ impl Keyboard {
         self.caps_lock = false;
     }
 
-    /// Sends `keysym` with the held modifiers, and Shift on the PC layout.
-    fn send(&mut self, keysym: u32, out: &mut Vec<Output>) {
+    /// Sends `keysym` with the held modifiers, and Shift on the PC layout
+    /// (`shift`: Shift+Tab, Shift+arrows).
+    fn send_with(&mut self, keysym: u32, shift: bool, out: &mut Vec<Output>) {
         let mut state = self.modifier_mask();
-        if self.page == Page::Pc && self.upper() {
+        if shift {
             state |= keysym::SHIFT_MASK;
-            if !self.caps_lock {
-                self.shift = false;
-            }
+        }
+        if self.page == Page::Pc {
+            self.shift = false;
         }
         out.push(Output::Key { keysym, state });
         self.release_one_shots();
     }
 
+    fn send(&mut self, keysym: u32, out: &mut Vec<Output>) {
+        let shift = self.page == Page::Pc && self.shift;
+        self.send_with(keysym, shift, out);
+    }
+
     fn fire(&mut self, k: &Key, now: u64, out: &mut Vec<Output>) {
+        // Fn: the key types its Fn key instead, as if that one were pressed.
         if self.fn_key.on()
-            && let Some((_, ks)) = pc::with_fn(k.code)
+            && let Some(code) = pc::with_fn(k.code)
         {
-            self.send(ks, out);
+            // Only once: Fn+⌫ is Delete, not Fn+Delete (Insert).
+            let latch = self.fn_key;
+            self.fn_key = Latch::Off;
+            let mapped = Key::new(k.label, code, k.width);
+            self.fire(&mapped, now, out);
+            self.fn_key = if latch == Latch::Locked {
+                Latch::Locked
+            } else {
+                Latch::Off
+            };
             return;
         }
         match k.code {
+            // The PC layout has a Caps Lock key: Shift is only Shift.
+            Code::Shift if self.page == Page::Pc => self.shift = !self.shift,
+            Code::Fn => {
+                self.fn_key = self.fn_key.tap(self.last_fn_tap, now);
+                self.last_fn_tap = Some(now);
+            }
             Code::Shift => {
                 if self.caps_lock {
                     self.caps_lock = false;
@@ -918,9 +982,9 @@ impl Keyboard {
                 self.mods[i] = self.mods[i].tap(self.last_mod_tap[i], now);
                 self.last_mod_tap[i] = Some(now);
             }
-            Code::Fn => {
-                self.fn_key = self.fn_key.tap(self.last_fn_tap, now);
-                self.last_fn_tap = Some(now);
+            Code::CapsLock => {
+                self.caps_lock = !self.caps_lock;
+                self.shift = false;
             }
             Code::Mode => {
                 if self.question_key() {
@@ -968,12 +1032,22 @@ impl Keyboard {
             Code::Left => self.send(keysym::LEFT, out),
             Code::Right => self.send(keysym::RIGHT, out),
             Code::Char(c) if self.page == Page::Pc => {
-                let c = if self.upper() {
-                    pc::shifted(c).unwrap_or(c.to_ascii_uppercase())
+                // Shift changes every key; Caps Lock only letters (and
+                // Shift with Caps Lock gives lower-case letters).
+                let letter = c.is_ascii_lowercase();
+                let upper = if letter {
+                    self.shift != self.caps_lock
                 } else {
-                    c
+                    self.shift
                 };
-                self.send(keysym::from_char(c), out);
+                let c = if !upper {
+                    c
+                } else if letter {
+                    c.to_ascii_uppercase()
+                } else {
+                    pc::shifted(c).unwrap_or(c)
+                };
+                self.send_with(keysym::from_char(c), upper, out);
             }
             Code::Char(c) if k.is_letter() && self.upper() => {
                 // Shift rides on the letter: Sweet IME starts an English

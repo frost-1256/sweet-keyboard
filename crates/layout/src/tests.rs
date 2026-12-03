@@ -331,26 +331,49 @@ fn key_with(keysym: u32, state: u32) -> Output {
     Output::Key { keysym, state }
 }
 
+fn pc_key(kb: &Keyboard, code: Code) -> &Key {
+    kb.rows().iter().flatten().find(|k| k.code == code).unwrap()
+}
+
 #[test]
-fn pc_rows_are_equally_wide_with_up_above_down() {
+fn pc_rows_follow_the_us_layout() {
     let kb = pc_keyboard();
     assert_eq!(kb.page(), Page::Pc);
-    assert_eq!(kb.rows().len(), 5);
+    let rows: Vec<Vec<Code>> = kb
+        .rows()
+        .iter()
+        .map(|r| r.iter().map(|k| k.code).collect())
+        .collect();
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[0][0], Code::Special(keysym::ESCAPE));
+    assert_eq!(rows[0][1], Code::Char('1'));
+    assert_eq!(rows[1][0], Code::Special(keysym::TAB));
+    assert_eq!(rows[2][0], Code::CapsLock);
+    assert_eq!(rows[2].last(), Some(&Code::Enter));
+    assert_eq!(rows[3][0], Code::Shift);
+    assert_eq!(rows[4][0], Code::Modifier(Modifier::Ctrl));
     for row in kb.rows() {
         let units: f32 = row.iter().map(|k| k.width).sum();
-        assert!((units - 14.5).abs() < 1e-3, "{units}");
+        assert!((units - pc::WIDTH).abs() < 1e-3, "{units}");
     }
-    let find = |code| {
-        kb.rows()
-            .iter()
-            .flatten()
-            .find(|k| k.code == code)
-            .unwrap()
-            .rect
-    };
-    let up = find(Code::Special(keysym::UP));
-    let down = find(Code::Special(keysym::DOWN));
+}
+
+#[test]
+fn up_sits_above_down_and_fn_beside_the_arrows() {
+    let kb = pc_keyboard();
+    let up = pc_key(&kb, Code::Special(keysym::UP)).rect;
+    let down = pc_key(&kb, Code::Special(keysym::DOWN)).rect;
     assert!((up.center_x() - down.center_x()).abs() < 1e-3);
+    let bottom: Vec<Code> = kb.rows()[4].iter().map(|k| k.code).collect();
+    let fn_at = bottom.iter().position(|&c| c == Code::Fn).unwrap();
+    assert_eq!(bottom[fn_at + 1], Code::Left);
+}
+
+#[test]
+fn pc_rows_are_lower_than_phone_rows() {
+    let phone = keyboard();
+    let pc = pc_keyboard();
+    assert!(pc.preferred_height() < phone.preferred_height() * 1.2);
 }
 
 #[test]
@@ -382,12 +405,7 @@ fn a_double_tap_locks_a_modifier() {
     tap_at(&mut kb, Code::Modifier(Modifier::Alt), 1_000);
     tap_at(&mut kb, Code::Modifier(Modifier::Alt), 1_200);
     assert_eq!(kb.modifier(Modifier::Alt), Latch::Locked);
-    let alt = kb
-        .rows()
-        .iter()
-        .flatten()
-        .find(|k| k.code == Code::Modifier(Modifier::Alt))
-        .unwrap();
+    let alt = pc_key(&kb, Code::Modifier(Modifier::Alt));
     assert!(kb.is_locked(alt) && kb.is_on(alt));
     tap(&mut kb, Code::Special(keysym::TAB));
     assert_eq!(
@@ -421,17 +439,12 @@ fn modifiers_combine() {
 #[test]
 fn shift_types_the_upper_character_of_pc_keys() {
     let mut kb = pc_keyboard();
-    let one = kb.rows()[0]
-        .iter()
-        .find(|k| k.code == Code::Char('1'))
-        .unwrap();
-    assert_eq!(one.hint, Some('!'));
+    assert_eq!(pc_key(&kb, Code::Char('1')).hint, None, "no corner hints");
     tap(&mut kb, Code::Shift);
-    let one = kb.rows()[0]
-        .iter()
-        .find(|k| k.code == Code::Char('1'))
-        .unwrap();
-    assert_eq!(kb.face(one), Face::Text("!".into()));
+    assert_eq!(
+        kb.face(pc_key(&kb, Code::Char('1'))),
+        Face::Text("!".into())
+    );
     assert_eq!(
         tap(&mut kb, Code::Char('1')),
         [key_with('!' as u32, keysym::SHIFT_MASK)]
@@ -446,53 +459,108 @@ fn shift_types_the_upper_character_of_pc_keys() {
 }
 
 #[test]
+fn caps_lock_capitalizes_letters_only() {
+    let mut kb = pc_keyboard();
+    tap(&mut kb, Code::CapsLock);
+    assert!(kb.is_on(pc_key(&kb, Code::CapsLock)));
+    assert_eq!(
+        tap(&mut kb, Code::Char('a')),
+        [key_with('A' as u32, keysym::SHIFT_MASK)]
+    );
+    assert_eq!(tap(&mut kb, Code::Char('1')), [key('1' as u32)]);
+    // Shift with Caps Lock types a lower-case letter.
+    tap(&mut kb, Code::Shift);
+    assert_eq!(tap(&mut kb, Code::Char('a')), [key('a' as u32)]);
+    tap(&mut kb, Code::CapsLock);
+    assert_eq!(tap(&mut kb, Code::Char('a')), [key('a' as u32)]);
+}
+
+#[test]
 fn pc_punctuation_is_ascii_even_in_japanese() {
     let kb = pc_keyboard();
-    let comma = kb.rows()[3]
-        .iter()
-        .find(|k| k.code == Code::Char(','))
-        .unwrap();
-    assert_eq!(kb.face(comma), Face::Text(",".into()));
+    assert_eq!(
+        kb.face(pc_key(&kb, Code::Char(','))),
+        Face::Text(",".into())
+    );
 }
 
 #[test]
 fn fn_turns_digits_into_function_keys() {
     let mut kb = pc_keyboard();
     tap(&mut kb, Code::Fn);
-    let one = kb.rows()[0]
-        .iter()
-        .find(|k| k.code == Code::Char('1'))
-        .unwrap();
-    assert_eq!(kb.face(one), Face::Text("F1".into()));
+    assert_eq!(
+        kb.face(pc_key(&kb, Code::Char('1'))),
+        Face::Text("F1".into())
+    );
     assert_eq!(tap(&mut kb, Code::Char('5')), [key(keysym::F1 + 4)]);
     assert_eq!(kb.fn_key(), Latch::Off);
     tap(&mut kb, Code::Fn);
     assert_eq!(tap(&mut kb, Code::Char('=')), [key(keysym::F1 + 11)]);
+}
+
+#[test]
+fn fn_reaches_navigation_keys() {
+    let mut kb = pc_keyboard();
     tap(&mut kb, Code::Fn);
     let (x, y) = center(&kb, Code::Left);
     assert_eq!(kb.pointer_down(0, x, y, 30_000), [key(keysym::HOME)]);
     kb.pointer_up(0, 30_050);
     tap(&mut kb, Code::Fn);
-    assert_eq!(tap(&mut kb, Code::Backspace), [key(keysym::DELETE)]);
+    assert_eq!(
+        tap(&mut kb, Code::Special(keysym::UP)),
+        [key(keysym::PAGE_UP)]
+    );
+    tap(&mut kb, Code::Fn);
+    assert_eq!(
+        tap(&mut kb, Code::Backspace),
+        [key(keysym::DELETE)],
+        "only one Fn step"
+    );
+    tap(&mut kb, Code::Fn);
+    assert_eq!(
+        tap(&mut kb, Code::Special(keysym::DELETE)),
+        [key(keysym::INSERT)]
+    );
 }
 
 #[test]
-fn up_down_and_delete_repeat() {
+fn fn_esc_is_the_backquote_key() {
+    let mut kb = pc_keyboard();
+    tap(&mut kb, Code::Fn);
+    let esc = pc_key(&kb, Code::Special(keysym::ESCAPE));
+    assert_eq!(kb.face(esc), Face::Text("`".into()));
+    assert_eq!(
+        tap(&mut kb, Code::Special(keysym::ESCAPE)),
+        [key('`' as u32)]
+    );
+    tap(&mut kb, Code::Fn);
+    tap(&mut kb, Code::Shift);
+    assert_eq!(
+        tap(&mut kb, Code::Special(keysym::ESCAPE)),
+        [key_with('~' as u32, keysym::SHIFT_MASK)]
+    );
+}
+
+#[test]
+fn a_locked_fn_stays_on() {
+    let mut kb = pc_keyboard();
+    tap_at(&mut kb, Code::Fn, 1_000);
+    tap_at(&mut kb, Code::Fn, 1_100);
+    assert_eq!(kb.fn_key(), Latch::Locked);
+    assert_eq!(tap(&mut kb, Code::Char('1')), [key(keysym::F1)]);
+    assert_eq!(tap(&mut kb, Code::Char('2')), [key(keysym::F1 + 1)]);
+}
+
+#[test]
+fn arrows_and_delete_repeat() {
     let mut kb = pc_keyboard();
     let (x, y) = center(&kb, Code::Special(keysym::DOWN));
     assert_eq!(kb.pointer_down(0, x, y, 0), [key(keysym::DOWN)]);
     assert_eq!(kb.tick(400), [key(keysym::DOWN)]);
     kb.pointer_up(0, 410);
-}
-
-#[test]
-fn escape_and_tab_are_sent_as_keys() {
-    let mut kb = pc_keyboard();
-    assert_eq!(
-        tap(&mut kb, Code::Special(keysym::ESCAPE)),
-        [key(keysym::ESCAPE)]
-    );
-    assert_eq!(tap(&mut kb, Code::Special(keysym::TAB)), [key(keysym::TAB)]);
+    let (x, y) = center(&kb, Code::Special(keysym::DELETE));
+    assert_eq!(kb.pointer_down(0, x, y, 1_000), [key(keysym::DELETE)]);
+    kb.pointer_up(0, 1_010);
 }
 
 #[test]

@@ -550,10 +550,20 @@ impl Osk {
                     draw_centered(painter, &h.to_string(), 10.0, t.sub_text, pos2(hx, hy));
                 }
                 let ink = if on { t.on_accent } else { t.text };
+                // The PC layout has smaller keys: smaller labels.
+                let scale = if kb.page() == layout::Page::Pc {
+                    0.8
+                } else {
+                    1.0
+                };
                 match kb.face(k) {
-                    Face::Icon(icon) => {
-                        icons::draw(painter, AnyIcon::Key(icon), rect.center(), 22.0, ink)
-                    }
+                    Face::Icon(icon) => icons::draw(
+                        painter,
+                        AnyIcon::Key(icon),
+                        rect.center(),
+                        22.0 * scale,
+                        ink,
+                    ),
                     Face::Numpad => {
                         draw_centered(
                             painter,
@@ -582,7 +592,7 @@ impl Osk {
                         if n > 1 && matches!(k.code, Code::Symbol(_)) {
                             size = 18.0;
                         }
-                        draw_centered(painter, &label, size, ink, rect.center());
+                        draw_centered(painter, &label, size * scale, ink, rect.center());
                     }
                 }
                 // A locked Ctrl, Alt, Super or Fn gets a bar under its label.
