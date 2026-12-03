@@ -621,7 +621,7 @@ impl SettingsApp {
                     }),
             )
             .show(ui, |ui| {
-                ui.label(RichText::new("Sweet Keyboard").size(17.0).strong());
+                ui.label(ui_kit::bold_text("Sweet Keyboard", 17.5));
                 ui.label(RichText::new("設定").small().weak());
                 ui.add_space(L);
 
@@ -635,26 +635,41 @@ impl SettingsApp {
                     ui.add_space(2.0);
                 }
 
-                // Bottom save status
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| match &self
-                    .save_status
-                {
-                    SaveStatus::Clean => {
-                        ui.label(RichText::new("変更は自動保存されます").small().weak());
+                // Bottom actions + save status
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                    match &self.save_status {
+                        SaveStatus::Clean => {
+                            ui.label(RichText::new("変更は自動保存されます").small().weak());
+                        }
+                        SaveStatus::Saved => {
+                            ui.label(
+                                RichText::new("✓ 保存しました")
+                                    .small()
+                                    .color(appearance.accent),
+                            );
+                        }
+                        SaveStatus::Error(err) => {
+                            ui.label(
+                                RichText::new(format!("保存エラー: {err}"))
+                                    .small()
+                                    .color(Color32::from_rgb(0xe0, 0x52, 0x52)),
+                            );
+                        }
                     }
-                    SaveStatus::Saved => {
-                        ui.label(
-                            RichText::new("✓ 保存しました")
-                                .small()
-                                .color(appearance.accent),
-                        );
-                    }
-                    SaveStatus::Error(err) => {
-                        ui.label(
-                            RichText::new(format!("保存エラー: {err}"))
-                                .small()
-                                .color(Color32::from_rgb(0xe0, 0x52, 0x52)),
-                        );
+                    #[cfg(target_os = "linux")]
+                    {
+                        ui.add_space(S);
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 32.0],
+                                ui_kit::accent_button(ui, "キーボードを表示 / 隠す"),
+                            )
+                            .clicked()
+                        {
+                            let _ = std::process::Command::new("sweet-keyboard")
+                                .arg("toggle")
+                                .spawn();
+                        }
                     }
                 });
             });

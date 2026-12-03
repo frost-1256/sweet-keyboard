@@ -67,15 +67,18 @@ fn search(dir: &Path, depth: u32) -> Option<PathBuf> {
 }
 
 /// Installs the font at `path` ahead of egui's own, so kana, kanji and
-/// Latin letters share one design. Returns false if it cannot be read.
+/// Latin letters share one design. For variable fonts such as Fedora's
+/// `NotoSansCJK-VF.ttc` (whose default `wght` is Thin 100), pins the weight
+/// to Regular (400) so text renders cleanly. Returns false if it cannot be read.
 pub fn install(ctx: &egui::Context, path: &Path) -> bool {
     let Ok(bytes) = std::fs::read(path) else {
         return false;
     };
     let mut fonts = FontDefinitions::default();
-    fonts
-        .font_data
-        .insert("ja".into(), FontData::from_owned(bytes).into());
+    let regular = prepare_face(FontData::from_owned(bytes.clone()), path, 400.0);
+    let bold = prepare_face(FontData::from_owned(bytes), path, 700.0);
+    fonts.font_data.insert("ja".into(), regular.into());
+    fonts.font_data.insert("ja_bold".into(), bold.into());
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
         fonts
             .families
@@ -83,6 +86,47 @@ pub fn install(ctx: &egui::Context, path: &Path) -> bool {
             .or_default()
             .insert(0, "ja".into());
     }
+    let mut bold_chain = vec!["ja_bold".into()];
+    bold_chain.extend(
+        fonts
+            .families
+            .get(&FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default(),
+    );
+    fonts
+        .families
+        .insert(FontFamily::Name("bold".into()), bold_chain);
     ctx.set_fonts(fonts);
     true
+}
+
+/// Applies Sweet IME's variable-font weight pin (`wght`) and vertical glyph
+/// nudge so Noto Sans CJK / Yu Gothic / Meiryo center cleanly in egui.
+fn prepare_face(mut data: FontData, path: &Path, weight: f32) -> FontData {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    data.tweak.y_offset_factor = if name.contains("yugoth") {
+        -0.05
+    } else if name.contains("meiryo") {
+        0.25
+    } else if name.contains("noto") {
+        -0.12
+    } else {
+        0.0
+    };
+    if let Some(axis) = data
+        .variation_axes()
+        .into_iter()
+        .find(|axis| axis.tag == "wght")
+    {
+        let wght = weight.clamp(axis.range.min, axis.range.max);
+        if (wght - axis.default).abs() > 0.5 {
+            data.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", wght)]);
+        }
+    }
+    data
 }

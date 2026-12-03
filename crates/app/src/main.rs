@@ -28,14 +28,19 @@ fn print_usage() {
 #[cfg(target_os = "linux")]
 fn main() {
     let mut args = std::env::args().skip(1).peekable();
-    if args.peek().map(String::as_str) == Some("toggle") {
-        if let Err(e) = sweet_keyboard_fcitx::toggle() {
-            eprintln!("sweet-keyboard: cannot reach Fcitx5: {e}");
-            std::process::exit(1);
-        }
-        return;
-    }
     let mut cli = config::CliOverrides::default();
+    if args.peek().map(String::as_str) == Some("toggle") {
+        if sweet_keyboard_fcitx::is_running() {
+            if let Err(e) = sweet_keyboard_fcitx::toggle() {
+                eprintln!("sweet-keyboard: cannot reach Fcitx5: {e}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        // Not running yet: launch and show immediately.
+        let _ = args.next();
+        cli.show = true;
+    }
     while let Some(arg) = args.next() {
         let mut need_value = |flag: &str| {
             args.next().unwrap_or_else(|| {
@@ -70,6 +75,13 @@ fn main() {
                 std::process::exit(2);
             }
         }
+    }
+    if cli.show && sweet_keyboard_fcitx::is_running() {
+        if let Err(e) = sweet_keyboard_fcitx::show() {
+            eprintln!("sweet-keyboard: cannot reach Fcitx5: {e}");
+            std::process::exit(1);
+        }
+        return;
     }
     let settings = match config::resolve(&cli) {
         Ok(s) => s,

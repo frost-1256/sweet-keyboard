@@ -200,8 +200,16 @@ pub fn card_frame(ui: &Ui) -> Frame {
         .inner_margin(margin(L, L))
 }
 
+pub fn bold_family() -> egui::FontFamily {
+    egui::FontFamily::Name("bold".into())
+}
+
+pub fn bold_text(text: impl Into<String>, size: f32) -> RichText {
+    RichText::new(text).font(FontId::new(size, bold_family()))
+}
+
 pub fn page_title(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(24.0).strong());
+    ui.label(bold_text(text, 25.0));
     ui.add_space(XS);
 }
 
@@ -218,22 +226,45 @@ pub fn setting_divider(ui: &mut Ui) {
     ui.add_space(S);
 }
 
-/// One row inside a card: title & description on the left, control on the right.
+/// One row inside a card: title & description on the left, control on the
+/// right, vertically centered against the full row height (matching Sweet IME's
+/// `setting_row` / `balanced_row`).
 pub fn setting_row(ui: &mut Ui, title: &str, desc: &str, control: impl FnOnce(&mut Ui)) {
     let total_w = ui.available_width();
-    ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(
-            vec2((total_w * 0.62).max(180.0), 0.0),
-            egui::Layout::top_down(egui::Align::LEFT),
+    let row_id = ui.make_persistent_id(("setting_row", title));
+    let prev_h: f32 = ui
+        .ctx()
+        .data(|d| d.get_temp(row_id))
+        .unwrap_or(if desc.is_empty() { 34.0 } else { 48.0 });
+
+    let resp = ui.horizontal(|ui| {
+        ui.set_min_height(prev_h);
+        let left = ui.allocate_ui_with_layout(
+            vec2((total_w * 0.62).max(180.0), prev_h),
+            egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.label(RichText::new(title).size(15.0));
-                if !desc.is_empty() {
-                    ui.label(RichText::new(desc).small().weak());
-                }
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(title).size(15.5));
+                    if !desc.is_empty() {
+                        ui.label(RichText::new(desc).small().weak());
+                    }
+                })
+                .response
+                .rect
+                .height()
             },
         );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+        let right = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.set_min_height(prev_h);
+            control(ui);
+        });
+        left.inner.max(right.response.rect.height()).max(32.0)
     });
+    let measured = resp.inner;
+    if (measured - prev_h).abs() > 0.5 {
+        ui.ctx().data_mut(|d| d.insert_temp(row_id, measured));
+        ui.ctx().request_repaint();
+    }
 }
 
 /// A Windows 11 style on/off switch (adapted from Sweet IME).
