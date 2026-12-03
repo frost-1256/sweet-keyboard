@@ -474,27 +474,28 @@ impl Osk {
             }) => Some(i),
             _ => None,
         };
+        let active = pressed.or(self.candidates.cursor);
         for (i, (g, &(l, r))) in galleys.into_iter().zip(&self.candidate_spans).enumerate() {
             let x0 = origin.x + left + l - self.bar_scroll;
             let x1 = origin.x + left + r - self.bar_scroll;
             if x1 < clip.left() || x0 > clip.right() {
                 continue;
             }
-            let cell = Rect::from_min_max(
-                pos2(x0, origin.y + 6.0),
-                pos2(x1, origin.y + BAR_HEIGHT - 6.0),
+            let pill = Rect::from_min_max(
+                pos2(x0 + 3.0, origin.y + 5.0),
+                pos2(x1 - 3.0, origin.y + BAR_HEIGHT - 5.0),
             );
             if pressed == Some(i) {
-                p.rect_filled(cell, CornerRadius::from(t.radius), t.pressed);
+                p.rect_filled(pill, CornerRadius::from(t.radius), t.pressed);
             } else if self.candidates.cursor == Some(i) {
-                p.rect_filled(cell, CornerRadius::from(t.radius), t.focus);
+                p.rect_filled(pill, CornerRadius::from(t.radius), t.focus);
             }
             let pos = pos2(
-                cell.center().x - g.rect.width() / 2.0,
+                (x0 + x1) * 0.5 - g.rect.width() / 2.0,
                 center_y - g.rect.height() / 2.0,
             );
             p.galley(pos, g, t.text);
-            if i + 1 < self.candidate_spans.len() {
+            if i + 1 < self.candidate_spans.len() && active != Some(i) && active != Some(i + 1) {
                 let sep = Stroke::new(1.0, t.sub_text.gamma_multiply(0.35));
                 p.line_segment(
                     [

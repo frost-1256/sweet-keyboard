@@ -20,7 +20,7 @@ use sweet_keyboard_view::soft::{SoftRenderer, Target};
 use sweet_keyboard_view::{Candidates, Osk, Theme, fonts};
 use ui_kit::{L, M, NavIcon, S, XS};
 
-const SIDEBAR_WIDTH: f32 = 196.0;
+const SIDEBAR_WIDTH: f32 = 186.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -606,33 +606,50 @@ impl SettingsApp {
         let active = self.active_theme(&ctx);
         let appearance = ui_kit::apply_theme(&ctx, &active);
 
-        // Left sidebar (Sweet IME layout)
+        // Left sidebar (matching Sweet IME's exact margins, version pill, and indicator)
         egui::Panel::left("sidebar")
             .exact_size(SIDEBAR_WIDTH)
             .resizable(false)
             .frame(
                 egui::Frame::new()
                     .fill(appearance.sidebar_fill)
-                    .inner_margin(egui::Margin {
-                        left: 12,
-                        right: 12,
-                        top: 18,
-                        bottom: 14,
-                    }),
+                    .inner_margin(ui_kit::margin(M, L)),
             )
             .show(ui, |ui| {
-                ui.label(ui_kit::bold_text("Sweet Keyboard", 17.5));
-                ui.label(RichText::new("設定").small().weak());
-                ui.add_space(L);
+                egui::Frame::new()
+                    .inner_margin(egui::Margin {
+                        left: 6,
+                        right: 2,
+                        top: 4,
+                        bottom: 2,
+                    })
+                    .show(ui, |ui| {
+                        ui.spacing_mut().interact_size.y = 0.0;
+                        ui.label(RichText::new("Sweet Keyboard").size(18.5).strong());
+                        ui.add_space(6.0);
+                        ui_kit::version_pill(ui, concat!("v", env!("CARGO_PKG_VERSION")));
+                    });
+                ui.add_space(M);
+                ui.spacing_mut().item_spacing.y = 3.0;
 
+                let mut active_indicator = None;
                 for page in Page::ALL {
-                    if appearance
-                        .nav_item(ui, page.icon(), page.label(), self.page == page)
-                        .clicked()
-                    {
+                    if page == Page::About {
+                        ui.add_space(S);
+                        ui_kit::setting_divider(ui);
+                        ui.add_space(S);
+                    }
+                    let selected = self.page == page;
+                    let item = appearance.nav_item(ui, page.icon(), page.label(), selected);
+                    if selected {
+                        active_indicator = Some((item.rect.left(), item.rect.center().y));
+                    }
+                    if item.clicked() {
                         self.page = page;
                     }
-                    ui.add_space(2.0);
+                }
+                if let Some((left_x, center_y)) = active_indicator {
+                    appearance.paint_nav_indicator(ui, left_x, center_y);
                 }
 
                 // Bottom actions + save status

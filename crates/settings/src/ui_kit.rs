@@ -3,8 +3,8 @@
 //! sidebar navigation with vector icons.
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, RichText, Sense,
-    Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    self, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke,
+    StrokeKind, Ui, Vec2, pos2, vec2,
 };
 use sweet_keyboard_view::Theme;
 
@@ -339,8 +339,23 @@ pub fn chip_button(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
     )
 }
 
+/// Subtle version / metadata pill (matching Sweet IME's sidebar version pill).
+pub fn version_pill(ui: &mut Ui, text: &str) {
+    let fill = ui.visuals().widgets.inactive.weak_bg_fill;
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke.color;
+    let color = ui.visuals().weak_text_color();
+    Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, stroke))
+        .corner_radius(CornerRadius::same(RADIUS_PILL))
+        .inner_margin(Margin::symmetric(9, 2))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(12.0).color(color));
+        });
+}
+
 impl Appearance {
-    /// Sidebar navigation item with an accent pill indicator and vector icon.
+    /// Sidebar navigation item matching Sweet IME's `Appearance::navigation_item`.
     pub fn nav_item(
         &self,
         ui: &mut Ui,
@@ -348,7 +363,7 @@ impl Appearance {
         label: &str,
         selected: bool,
     ) -> egui::Response {
-        let desired = Vec2::new(ui.available_width(), 36.0);
+        let desired = Vec2::new(ui.available_width(), 34.0);
         let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
         let fill = if selected {
             self.selected
@@ -361,31 +376,53 @@ impl Appearance {
             ui.painter()
                 .rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), fill);
         }
-        if selected {
-            let pill = Rect::from_min_size(
-                pos2(rect.left() + 3.0, rect.center().y - 8.0),
-                vec2(3.0, 16.0),
-            );
-            ui.painter()
-                .rect_filled(pill, CornerRadius::same(2), self.accent);
-        }
 
-        let icon_center = pos2(rect.left() + 24.0, rect.center().y);
-        let ink = if selected {
+        let visuals = ui.visuals();
+        let icon_color = if selected {
             self.accent
         } else {
-            ui.visuals().text_color()
+            visuals.weak_text_color()
         };
-        paint_nav_icon(ui.painter(), icon, icon_center, ink);
-
-        ui.painter().text(
-            pos2(rect.left() + 42.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(14.5),
-            ui.visuals().text_color(),
+        paint_nav_icon(
+            ui.painter(),
+            icon,
+            pos2(rect.left() + 21.0, rect.center().y),
+            icon_color,
         );
+
+        let text_color = if selected {
+            visuals.strong_text_color()
+        } else {
+            visuals.text_color()
+        };
+        let galley =
+            ui.painter()
+                .layout_no_wrap(label.to_owned(), FontId::proportional(15.0), text_color);
+        let text_pos = pos2(rect.left() + 35.0, rect.center().y - galley.size().y * 0.5);
+        ui.painter().galley(text_pos, galley, text_color);
         response
+    }
+
+    /// Paints the active sidebar accent bar, sliding smoothly along Y (matching Sweet IME).
+    pub fn paint_nav_indicator(&self, ui: &Ui, left_x: f32, target_center_y: f32) {
+        let init_key = egui::Id::unique("sweet_kb_nav_indicator_init");
+        let initialized = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(init_key).unwrap_or(false));
+        let anim_time = if initialized {
+            ui.style().animation_time
+        } else {
+            ui.ctx().data_mut(|d| d.insert_temp(init_key, true));
+            0.0
+        };
+        let anim_y = ui.ctx().animate_value_with_time(
+            egui::Id::unique("sweet_kb_nav_indicator_y"),
+            target_center_y,
+            anim_time,
+        );
+        let marker = Rect::from_center_size(pos2(left_x + 4.5, anim_y), vec2(3.0, 16.0));
+        ui.painter()
+            .rect_filled(marker, CornerRadius::same(2), self.accent);
     }
 }
 
