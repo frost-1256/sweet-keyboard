@@ -71,10 +71,10 @@ jobs:
         run: cargo build --locked --release -p sweet-keyboard --bin sweet-keyboard --example vtap
 
       - name: Run Japanese conversion E2E (Mozc)
-        run: E2E_IM=mozc tests/e2e/run-sway.sh "$RUNNER_TEMP/e2e-kanji"
+        run: E2E_IM=mozc sh tests/e2e/run-sway.sh "$RUNNER_TEMP/e2e-kanji"
 
       - name: Run PC layout shortcut E2E
-        run: E2E_IM=mozc E2E_SCENARIO=pc tests/e2e/run-sway.sh "$RUNNER_TEMP/e2e-pc"
+        run: E2E_IM=mozc E2E_SCENARIO=pc sh tests/e2e/run-sway.sh "$RUNNER_TEMP/e2e-pc"
 
       - name: Upload E2E logs and screenshots on failure
         if: failure()
@@ -145,6 +145,7 @@ jobs:
           install -m644 data/sweet-keyboard.service "$stage/share/sweet-keyboard/sweet-keyboard.service"
           install -m644 data/99-sweet-keyboard-uinput.rules "$stage/share/sweet-keyboard/99-sweet-keyboard-uinput.rules"
           install -m644 README.md "$stage/README.md"
+          install -m644 LICENSE "$stage/LICENSE"
           mkdir -p out
           tar -C "$RUNNER_TEMP/pkg" -czf "out/SweetKeyboard-Linux-${{ matrix.arch }}.tar.gz" "sweet-keyboard-linux-${{ matrix.arch }}"
 
