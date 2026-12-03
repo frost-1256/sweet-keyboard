@@ -1,0 +1,222 @@
+name: CI and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: stable
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Format, clippy and test (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config libwayland-dev libxkbcommon-dev
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Run unit tests
+        run: cargo test --locked --workspace
+
+  e2e:
+    name: Wayland E2E (headless sway + Mozc)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Wayland, sway and Fcitx5 Mozc
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            pkg-config libwayland-dev libxkbcommon-dev \
+            fcitx5 fcitx5-mozc sway foot grim dbus-x11 fonts-noto-cjk
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build release binary and vtap helper
+        run: cargo build --locked --release -p sweet-keyboard --bin sweet-keyboard --example vtap
+
+      - name: Run Japanese conversion E2E (Mozc)
+        run: E2E_IM=mozc tests/e2e/run-sway.sh "$RUNNER_TEMP/e2e-kanji"
+
+      - name: Run PC layout shortcut E2E
+        run: E2E_IM=mozc E2E_SCENARIO=pc tests/e2e/run-sway.sh "$RUNNER_TEMP/e2e-pc"
+
+      - name: Upload E2E logs and screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: e2e-failure-logs
+          path: |
+            ${{ runner.temp }}/e2e-kanji
+            ${{ runner.temp }}/e2e-pc
+          if-no-files-found: ignore
+
+  windows:
+    name: Clippy and test (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Run clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Run unit tests
+        run: cargo test --locked --workspace
+
+  package:
+    name: Package Linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq pkg-config libwayland-dev libxkbcommon-dev
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build release binary
+        run: cargo build --locked --release -p sweet-keyboard --bin sweet-keyboard
+
+      - name: Assemble tarball
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/pkg/sweet-keyboard-linux-${{ matrix.arch }}"
+          mkdir -p "$stage/bin" "$stage/share/applications" "$stage/share/sweet-keyboard"
+          install -m755 target/release/sweet-keyboard "$stage/bin/sweet-keyboard"
+          install -m644 data/sweet-keyboard.desktop "$stage/share/applications/sweet-keyboard.desktop"
+          install -m644 data/config.example.toml "$stage/share/sweet-keyboard/config.example.toml"
+          install -m644 data/sweet-keyboard.service "$stage/share/sweet-keyboard/sweet-keyboard.service"
+          install -m644 data/99-sweet-keyboard-uinput.rules "$stage/share/sweet-keyboard/99-sweet-keyboard-uinput.rules"
+          install -m644 README.md "$stage/README.md"
+          mkdir -p out
+          tar -C "$RUNNER_TEMP/pkg" -czf "out/SweetKeyboard-Linux-${{ matrix.arch }}.tar.gz" "sweet-keyboard-linux-${{ matrix.arch }}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: out/SweetKeyboard-Linux-${{ matrix.arch }}.tar.gz
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, e2e, windows, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: linux-*
+          path: out
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        run: |
+          set -euo pipefail
+          (cd out && sha256sum SweetKeyboard-Linux-x86_64.tar.gz SweetKeyboard-Linux-aarch64.tar.gz > SHA256SUMS)
+          cat out/SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: |
+            out/SweetKeyboard-Linux-x86_64.tar.gz
+            out/SweetKeyboard-Linux-aarch64.tar.gz
+            out/SHA256SUMS
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          files=(
+            out/SweetKeyboard-Linux-x86_64.tar.gz
+            out/SweetKeyboard-Linux-aarch64.tar.gz
+            out/SHA256SUMS
+          )
+          tag_ref="refs/tags/$RELEASE_TAG"
+          notes=""
+          if [[ "$(git cat-file -t "$tag_ref")" == tag ]]; then
+            notes=$(git for-each-ref --format='%(contents:body)' "$tag_ref")
+          fi
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            for f in "${files[@]}"; do
+              gh release upload "$RELEASE_TAG" "$f" --clobber
+            done
+          else
+            args=(--verify-tag --generate-notes)
+            if [[ -n "$notes" ]]; then
+              args+=(--notes "$notes")
+            fi
+            if [[ "$RELEASE_TAG" == *-* ]]; then
+              args+=(--prerelease --latest=false)
+            fi
+            gh release create "$RELEASE_TAG" "${files[@]}" "${args[@]}"
+          fi
