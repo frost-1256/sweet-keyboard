@@ -142,7 +142,7 @@ Sweet IME の fcitx5 アドオンは fcitx5 のプロセス内で動いている
   - フリックガイド、キープレビュー、長押しヒント、キーリピート（BackSpace/矢印）、スペースバーのスワイプによるカーソル移動も移植する。
 - フォーカスを奪わないことが必須。
   - Wayland: `wlr-layer-shell` で画面下に貼り付け、`keyboard_interactivity = none` にして exclusive zone を確保する。KDE Plasma / wlroots 系 / Hyprland で動く。GNOME (Mutter) は layer-shell に対応していないので対象外。
-  - X11: `_NET_WM_WINDOW_TYPE_DOCK`（または TOOLBAR）+ `WM_HINTS.input = False` + `_NET_WM_STRUT_PARTIAL`。
+  - **X11 には対応しない（決定、2026-12-03）。** Wayland（layer-shell のあるコンポジタ）だけを対象にする。
 - 入力はタッチを優先し、マウスでも使えるようにする。マルチタッチのロールオーバーは Android 版の `onTouchEvent` に合わせる。
 
 ## 5. 技術スタック（Rust + egui）
@@ -167,7 +167,6 @@ eframe（winit）は layer-shell に対応していないので、**Wayland は�
 |---|---|
 | UI 描画 | `egui` 0.37（Sweet IME 設定アプリと同じバージョン）。Painter で描き、自前のソフトウェアレンダラで画素にする |
 | Wayland + layer-shell | `smithay-client-toolkit` 0.20（`wlr-layer-shell`, seat/touch/pointer, `wl_shm`, calloop） |
-| X11 | 未実装。`x11rb` で window type / WM_HINTS / strut を設定し、同じソフトウェアレンダラの結果を `PutImage`（または MIT-SHM）で出す予定 |
 | D-Bus | `zbus` 5（pure Rust。サービス公開と呼び出しの両方） |
 | 設定 | 未実装。`serde` + `toml`（`~/.config/sweet-keyboard/config.toml`）の予定 |
 
@@ -185,7 +184,7 @@ eframe（winit）は layer-shell に対応していないので、**Wayland は�
 ## 6. 開発環境
 
 - 手元は Windows 11（Rust 1.100 / cargo あり）。`layout` はここでテストできる。`view` は eframe の通常ウィンドウでプレビューするデバッグ用バイナリを用意して、Windows でも見た目を確認できるようにする。
-- Linux の実機確認用に WSL ディストロ `SweetImeCheck-00ecf3b6e7`（WSL2、現在 Stopped）がある。WSLg で Wayland / X11 が使えるはず。WSLg の compositor（Weston ベース）が layer-shell に対応しているかは要確認。対応していなければ X11 版、または入れ子の compositor（labwc / sway）で確認する。
+- Linux の確認は WSL ディストロ `SweetImeCheck-00ecf3b6e7`（Ubuntu 24.04）で行う。WSLg の Weston は layer-shell に対応していないので、headless の sway（pixman 描画）の中で動かす（`tests/e2e/run-sway.sh`）。Rust、sway、foot、grim、Noto CJK、fcitx5-mozc、一般ユーザー `osktest` を入れてある。
 - Fcitx5 の確認は、Sweet IME の `crates/fcitx5/tests/run-dbus-harness.sh` と同じように、プライベート D-Bus 上で fcitx5 + sweetime / fcitx5-mozc を起動して行う。
 - 利用者側の前提: fcitx5 5.1 以降（virtualkeyboard アドオン入り）、Sweet IME の fcitx5 アドオン、または fcitx5-mozc。
 
@@ -196,7 +195,7 @@ eframe（winit）は layer-shell に対応していないので、**Wayland は�
 3. fcitx5-mozc が `KeyState::Virtual` 付き・keycode 0 のキーを正しく処理するか。
 4. 変換中かどうかを OSK がどう知るか。Sweet IME は `StateChanged` で解決する。Mozc は候補の有無とキーの履歴から推測する。
 5. フォーカスのある IC が無いとき（`ProcessKeyEvent` が捨てられる）の扱い。Wayland なら `zwp_virtual_keyboard_v1` で直接送る案がある。
-6. X11 で eframe/winit のままフォーカスを奪わないウィンドウにできるか。
+6. ~~X11 でフォーカスを奪わないウィンドウにできるか~~ → X11 には対応しない。
 7. Sweet IME とテーマ・設定をどこまで共有するか（Sweet IME のリポジトリを git 依存にして `sweet-engine` の theme を使う / 値だけコピーする）。
 
 ## 8. 進め方（案）
@@ -206,5 +205,5 @@ eframe（winit）は layer-shell に対応していないので、**Wayland は�
 3. `fcitx`: Fcitx5 仮想キーボード API の D-Bus サービスとバックエンド呼び出しを作り、モックでテストする。
 4. `app`: Wayland（SCTK + layer-shell + egui_glow）版を先に作り、WSL / 実機で Sweet IME と結合確認する。その後 Mozc でも確認する。
 5. sweet-ime 側: `io.github.sweetime.Keyboard1` を実装する（別 PR）。OSK 側で `StateChanged`・`HalfSpace`・`Undo` に対応する。
-6. X11 版、設定ファイル、パッケージング（Nix / .desktop / autostart）を作る。Sweet IME の `flake.nix` に入れることも検討する。
+6. 設定ファイル、パッケージング（Nix / .desktop / autostart）を作る。Sweet IME の `flake.nix` に入れることも検討する。
 7. 12 キー（かなフリック）と `KanaVariant`。

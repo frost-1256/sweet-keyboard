@@ -124,7 +124,7 @@ pub fn run(options: Options) -> Result<(), Box<dyn Error>> {
         outputs: OutputState::new(&globals, &qh),
         compositor: CompositorState::bind(&globals, &qh)?,
         layer_shell: LayerShell::bind(&globals, &qh).map_err(|e| {
-            format!("the compositor has no wlr-layer-shell ({e}); X11 is not supported yet")
+            format!("the compositor has no wlr-layer-shell ({e}); sweet-keyboard needs a Wayland compositor with it (KDE Plasma, sway, Hyprland, ...)")
         })?,
         shm: Shm::bind(&globals, &qh)?,
         qh: qh.clone(),
