@@ -1,5 +1,5 @@
 //! Update banner (shown above every page when a newer version is available)
-//! and the アップデート section on the 情報 page, matching Sweet IME's design.
+//! and the アップデート section on the 情報 page, ported directly from Sweet IME.
 
 use eframe::egui::{self, RichText};
 use sweet_keyboard_config::UpdateChannel;
@@ -7,14 +7,14 @@ use sweet_keyboard_config::UpdateChannel;
 use crate::ui_kit::{self, S, XS};
 use crate::update::{self, Release, State, Updater};
 
-const INSTALLED_MSG: &str = "更新しました。設定アプリを開き直すと新しいバージョンになります。";
+const INSTALLED_MSG: &str = "更新しました。設定アプリは開き直すと新しいバージョンになります。";
 
 fn actions(ui: &mut egui::Ui, u: &mut Updater, r: &Release) {
     let manual = update::linux_install_prefix().err();
     ui.horizontal(|ui| {
         if manual.is_none()
             && r.installer.is_some()
-            && ui.add(ui_kit::accent_button(ui, "更新する")).clicked()
+            && ui.add(ui_kit::primary_button(ui, "更新する")).clicked()
         {
             u.install(ui.ctx());
         }
@@ -28,7 +28,7 @@ fn actions(ui: &mut egui::Ui, u: &mut Updater, r: &Release) {
     } else if r.installer.is_none() {
         ui.add_space(XS);
         ui.label(
-            RichText::new("このリリースには、この環境用のアーカイブがありません。")
+            RichText::new("このリリースには、この環境用のインストーラーがありません。")
                 .small()
                 .weak(),
         );
@@ -43,6 +43,7 @@ fn downloading(ui: &mut egui::Ui, u: &Updater, r: &Release) {
     ui.add_space(XS);
     match u.progress() {
         Some(p) => {
+            let p = p.clamp(0.0, 1.0);
             ui.horizontal(|ui| {
                 let pct = format!("{:.0}%", (p * 100.0).round());
                 let bar_w = (ui.available_width() - 48.0).max(80.0);
@@ -64,7 +65,7 @@ pub fn banner(ui: &mut egui::Ui, u: &mut Updater) {
             ui.set_width(ui.available_width());
             ui.label(INSTALLED_MSG);
         });
-        ui.add_space(S);
+        ui.add_space(XS);
         return;
     }
     let rel = match &u.state {
@@ -86,58 +87,48 @@ pub fn banner(ui: &mut egui::Ui, u: &mut Updater) {
                     .small()
                     .weak(),
             );
-            ui.add_space(XS);
             actions(ui, u, &rel);
         }
     });
-    ui.add_space(S);
+    ui.add_space(XS);
 }
 
-/// The アップデート section on the 情報 page. Returns `true` if `auto_check`
-/// or `channel` changed.
+/// The アップデート section of the 情報 page, matching Sweet IME's exact cards
+/// and segmented channel selector. Returns `true` if `auto_check` or `channel` changed.
 pub fn section(
     ui: &mut egui::Ui,
     u: &mut Updater,
     auto_check: &mut bool,
     channel: &mut UpdateChannel,
 ) -> bool {
+    const DESC: &str = "設定アプリを開いたときに GitHub Releases で新しいバージョンを確認します。";
     let mut changed = false;
+
+    ui_kit::card(ui, "アップデートを自動で確認", DESC, |ui| {
+        if ui_kit::toggle(ui, auto_check).changed() {
+            changed = true;
+        }
+    });
+    ui.add_space(S);
+
+    ui_kit::card(
+        ui,
+        "受け取るバージョン",
+        "ベータ版を選ぶと、正式版より前に公開するベータ版も知らせます。アルファ版を選ぶと、さらに早い試験版も知らせます。早い版ほど不具合が残っていることがあります。",
+        |ui| {
+            let options = UpdateChannel::ALL.map(|c| (c, c.label()));
+            ui.add_enabled_ui(!matches!(u.state, State::Downloading(_)), |ui| {
+                if ui_kit::segmented(ui, channel, &options).changed() {
+                    u.set_channel(*channel, ui.ctx());
+                    changed = true;
+                }
+            });
+        },
+    );
+    ui.add_space(S);
 
     ui_kit::card_frame(ui).show(ui, |ui| {
         ui.set_width(ui.available_width());
-
-        ui_kit::setting_row(
-            ui,
-            "アップデートを自動で確認",
-            "設定アプリを開いたときに GitHub Releases で新しいバージョンを確認します。",
-            |ui| {
-                if ui_kit::toggle(ui, auto_check).changed() {
-                    changed = true;
-                }
-            },
-        );
-
-        ui_kit::setting_divider(ui);
-
-        ui_kit::setting_row(
-            ui,
-            "受け取るバージョン",
-            "正式版以外の試験版（ベータ / アルファ）も通知するか選びます。",
-            |ui| {
-                ui.add_enabled_ui(!matches!(u.state, State::Downloading(_)), |ui| {
-                    for ch in UpdateChannel::ALL.into_iter().rev() {
-                        if ui_kit::chip_button(ui, ch.label(), *channel == ch).clicked() {
-                            *channel = ch;
-                            u.set_channel(ch, ui.ctx());
-                            changed = true;
-                        }
-                    }
-                });
-            },
-        );
-
-        ui_kit::setting_divider(ui);
-
         ui.horizontal(|ui| {
             ui.label(RichText::new("アップデート").size(15.5));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -149,8 +140,6 @@ pub fn section(
                 }
             });
         });
-        ui.add_space(XS);
-
         match &u.state {
             State::Idle => {
                 ui.label(RichText::new(format!("いまのバージョン: {}", update::current())).weak());
@@ -162,12 +151,12 @@ pub fn section(
                 });
             }
             State::UpToDate => {
-                ui.label(format!("最新のバージョン（{}）です。", update::current()));
+                ui.label(format!("最新のバージョン({})です。", update::current()));
             }
             State::Available(r) => {
                 let r = r.clone();
                 ui.label(format!(
-                    "バージョン {} が公開されています（いまは {}）。",
+                    "バージョン {} が公開されています(いまは {})。",
                     r.version,
                     update::current()
                 ));
@@ -175,12 +164,12 @@ pub fn section(
                     ui.add_space(XS);
                     egui::ScrollArea::vertical()
                         .id_salt("release-notes")
-                        .max_height(160.0)
+                        .min_scrolled_height(160.0)
+                        .max_height(220.0)
                         .show(ui, |ui| {
                             ui.label(RichText::new(&r.notes).small().weak());
                         });
                 }
-                ui.add_space(XS);
                 actions(ui, u, &r);
             }
             State::Downloading(r) => {

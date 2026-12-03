@@ -296,20 +296,11 @@ impl SettingsApp {
                 "起動時の配列",
                 "キーボードを開いたときの初期配列を選びます（ツールバーからいつでも切替可能）",
                 |ui| {
-                    if ui_kit::chip_button(ui, "PC 配列", self.settings.layout == LayoutMode::Pc)
-                        .clicked()
-                    {
-                        self.settings.layout = LayoutMode::Pc;
-                        changed = true;
-                    }
-                    if ui_kit::chip_button(
-                        ui,
-                        "スマホ配列",
-                        self.settings.layout == LayoutMode::Phone,
-                    )
-                    .clicked()
-                    {
-                        self.settings.layout = LayoutMode::Phone;
+                    let options = [
+                        (LayoutMode::Phone, "スマホ配列"),
+                        (LayoutMode::Pc, "PC 配列"),
+                    ];
+                    if ui_kit::segmented(ui, &mut self.settings.layout, &options).changed() {
                         changed = true;
                     }
                 },

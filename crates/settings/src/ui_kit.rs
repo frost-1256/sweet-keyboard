@@ -226,45 +226,244 @@ pub fn setting_divider(ui: &mut Ui) {
     ui.add_space(S);
 }
 
-/// One row inside a card: title & description on the left, control on the
-/// right, vertically centered against the full row height (matching Sweet IME's
-/// `setting_row` / `balanced_row`).
-pub fn setting_row(ui: &mut Ui, title: &str, desc: &str, control: impl FnOnce(&mut Ui)) {
-    let total_w = ui.available_width();
-    let row_id = ui.make_persistent_id(("setting_row", title));
-    let prev_h: f32 = ui
-        .ctx()
-        .data(|d| d.get_temp(row_id))
-        .unwrap_or(if desc.is_empty() { 34.0 } else { 48.0 });
-
-    let resp = ui.horizontal(|ui| {
-        ui.set_min_height(prev_h);
-        let left = ui.allocate_ui_with_layout(
-            vec2((total_w * 0.54).max(160.0), prev_h),
-            egui::Layout::left_to_right(egui::Align::Center),
+/// A settings card: title and description on the left, `control` on the right
+/// (ported directly from Sweet IME's `sweet_ui::card`).
+pub fn card(ui: &mut Ui, title: &str, desc: &str, control: impl FnOnce(&mut Ui)) {
+    let est = if desc.is_empty() { 24.0 } else { 44.0 };
+    card_frame(ui).show(ui, |ui| {
+        balanced_row(
+            ui,
+            ("card", title),
+            est,
             |ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(title).size(15.5));
-                    if !desc.is_empty() {
-                        ui.label(RichText::new(desc).small().weak());
-                    }
-                })
-                .response
-                .rect
-                .height()
+                ui.spacing_mut().item_spacing.y = XS;
+                ui.label(RichText::new(title).size(15.5));
+                if !desc.is_empty() {
+                    ui.label(RichText::new(desc).small().weak());
+                }
             },
+            control,
         );
-        let right = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.set_min_height(prev_h);
-            control(ui);
-        });
-        left.inner.max(right.response.rect.height()).max(32.0)
     });
-    let measured = resp.inner;
-    if (measured - prev_h).abs() > 0.5 {
-        ui.ctx().data_mut(|d| d.insert_temp(row_id, measured));
+}
+
+/// One row inside a card: title & description on the left, control on the
+/// right, vertically centered against the full row height (ported directly
+/// from Sweet IME's `balanced_row`).
+pub fn setting_row(ui: &mut Ui, title: &str, desc: &str, control: impl FnOnce(&mut Ui)) {
+    let est = if desc.is_empty() { 24.0 } else { 44.0 };
+    balanced_row(
+        ui,
+        ("setting_row", title),
+        est,
+        |ui| {
+            ui.spacing_mut().item_spacing.y = XS;
+            ui.label(RichText::new(title).size(15.5));
+            if !desc.is_empty() {
+                ui.label(RichText::new(desc).small().weak());
+            }
+        },
+        control,
+    );
+}
+
+/// Lays out a row with `left` content and a right-aligned `control`, keeping
+/// top/bottom padding symmetrical and vertically centering the shorter side
+/// against the full row height without ever overlapping.
+fn balanced_row(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    estimated_height: f32,
+    left: impl FnOnce(&mut Ui),
+    control: impl FnOnce(&mut Ui),
+) {
+    let row_id = ui.make_persistent_id((id_salt, ui.next_auto_id()));
+    let interact_h = ui.spacing().interact_size.y;
+    let (cached_row_h, cached_left_h, cached_ctrl_h) = ui
+        .data(|d| d.get_temp::<(f32, f32, f32)>(row_id))
+        .unwrap_or((estimated_height, estimated_height, interact_h));
+    let mut left_content_h = 0.0f32;
+    let mut ctrl_content_h = 0.0f32;
+    let row_w = ui.available_width();
+    let row_size = Vec2::new(row_w, cached_row_h);
+    let ctrl_pad = ((cached_row_h - cached_ctrl_h).max(0.0) * 0.5).floor();
+    let left_pad = ((cached_row_h - cached_left_h).max(0.0) * 0.5).floor();
+    ui.allocate_ui_with_layout(
+        row_size,
+        egui::Layout::right_to_left(egui::Align::Min),
+        |ui| {
+            let max_ctrl_rect = ui.available_rect_before_wrap();
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(max_ctrl_rect)
+                    .layout(egui::Layout::top_down(egui::Align::RIGHT)),
+                |ui| {
+                    let prev_y = ui.spacing().item_spacing.y;
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if ctrl_pad > 0.0 {
+                        ui.add_space(ctrl_pad);
+                    }
+                    let mut inner_max = ui.available_rect_before_wrap();
+                    inner_max.max.y = inner_max.min.y;
+                    let inner = ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(inner_max)
+                            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = prev_y;
+                            control(ui);
+                        },
+                    );
+                    ctrl_content_h = inner.response.rect.height();
+                },
+            );
+            ui.add_space(M);
+            let text_width = ui.available_width().max(0.0);
+            ui.allocate_ui_with_layout(
+                Vec2::new(text_width, 0.0),
+                egui::Layout::top_down(egui::Align::LEFT),
+                |ui| {
+                    ui.set_max_width(text_width);
+                    let prev_y = ui.spacing().item_spacing.y;
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if left_pad > 0.0 {
+                        ui.add_space(left_pad);
+                    }
+                    let inner = ui.scope(|ui| {
+                        ui.spacing_mut().item_spacing.y = prev_y;
+                        ui.set_max_width(text_width);
+                        left(ui);
+                    });
+                    left_content_h = inner.response.rect.height();
+                },
+            );
+        },
+    );
+    let actual_row_h = left_content_h.max(ctrl_content_h).max(interact_h);
+    if (actual_row_h - cached_row_h).abs() > 0.5
+        || (left_content_h - cached_left_h).abs() > 0.5
+        || (ctrl_content_h - cached_ctrl_h).abs() > 0.5
+    {
+        ui.data_mut(|d| d.insert_temp(row_id, (actual_row_h, left_content_h, ctrl_content_h)));
+        ui.ctx().request_discard("setting row height changed");
         ui.ctx().request_repaint();
     }
+}
+
+fn animation_time(ui: &Ui, id: egui::Id) -> f32 {
+    let frame = ui.ctx().cumulative_frame_nr();
+    let key = id.with("sweet_ui_drawn");
+    let last: Option<u64> = ui.ctx().data_mut(|d| {
+        let last = d.get_temp(key);
+        d.insert_temp(key, frame);
+        last
+    });
+    if last.is_some_and(|last| last + 1 >= frame) {
+        ui.style().animation_time
+    } else {
+        0.0
+    }
+}
+
+fn chosen_fill(visuals: &egui::Visuals, surface: Color32) -> Color32 {
+    let tint = if visuals.dark_mode { 0.38 } else { 0.28 };
+    surface.lerp_to_gamma(visuals.selection.bg_fill, tint)
+}
+
+fn hover_fill(visuals: &egui::Visuals, surface: Color32) -> Color32 {
+    surface.lerp_to_gamma(visuals.text_color(), 0.08)
+}
+
+/// A Windows 11 / Sweet IME style segmented control with a sliding tinted
+/// thumb and bottom accent bar.
+pub fn segmented<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[(T, &str)],
+) -> egui::Response {
+    const PAD_X: f32 = L;
+    const HEIGHT: f32 = 34.0;
+    const INSET: f32 = (RADIUS_CONTROL - RADIUS_SMALL) as f32;
+    const GAP: f32 = 2.0;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galleys: Vec<_> = options
+        .iter()
+        .map(|(_, label)| {
+            ui.painter()
+                .layout_no_wrap((*label).to_owned(), font.clone(), Color32::PLACEHOLDER)
+        })
+        .collect();
+    let widths: Vec<f32> = galleys.iter().map(|g| g.size().x + 2.0 * PAD_X).collect();
+    let gaps = GAP * options.len().saturating_sub(1) as f32;
+    let total = Vec2::new(widths.iter().sum::<f32>() + gaps + 2.0 * INSET, HEIGHT);
+    let (rect, mut response) = ui.allocate_exact_size(total, Sense::hover());
+    let visuals = ui.visuals().clone();
+    let track = visuals.widgets.inactive.weak_bg_fill;
+    let radius = RADIUS_CONTROL as f32;
+    let inner_radius = RADIUS_SMALL as f32;
+    let painter = ui.painter().clone();
+    painter.rect(
+        rect,
+        radius,
+        track,
+        visuals.widgets.inactive.bg_stroke,
+        StrokeKind::Inside,
+    );
+
+    let mut segments = Vec::with_capacity(options.len());
+    let mut x = rect.left() + INSET;
+    for width in &widths {
+        segments.push(Rect::from_min_size(
+            pos2(x, rect.top() + INSET),
+            Vec2::new(*width, HEIGHT - 2.0 * INSET),
+        ));
+        x += width + GAP;
+    }
+    let mut hovered = None;
+    for (i, ((option, _), segment)) in options.iter().zip(&segments).enumerate() {
+        let r = ui.interact(*segment, response.id.with(i), Sense::click());
+        if r.clicked() && *value != *option {
+            *value = *option;
+            response.mark_changed();
+        }
+        if r.hovered() {
+            hovered = Some(i);
+        }
+    }
+    let chosen = options.iter().position(|(option, _)| *option == *value);
+
+    if let Some(i) = hovered.filter(|i| Some(*i) != chosen) {
+        painter.rect_filled(segments[i], inner_radius, hover_fill(&visuals, track));
+    }
+    if let Some(i) = chosen {
+        let time = animation_time(ui, response.id);
+        let ctx = ui.ctx();
+        let left = ctx.animate_value_with_time(response.id.with("left"), segments[i].left(), time);
+        let right =
+            ctx.animate_value_with_time(response.id.with("right"), segments[i].right(), time);
+        let thumb = Rect::from_x_y_ranges(left..=right, segments[i].y_range());
+        painter.rect_filled(thumb, inner_radius, chosen_fill(&visuals, track));
+        let bar = Rect::from_center_size(
+            pos2(thumb.center().x, thumb.bottom() - 3.0),
+            Vec2::new(14.0, 3.0),
+        );
+        painter.rect_filled(bar, 1.5, visuals.selection.bg_fill);
+    }
+    for (i, (galley, segment)) in galleys.into_iter().zip(&segments).enumerate() {
+        let ink = if Some(i) == chosen {
+            visuals.strong_text_color()
+        } else {
+            visuals.text_color()
+        };
+        let pos = segment.center() - galley.size() / 2.0 - Vec2::new(0.0, 1.5);
+        painter.galley(pos, galley, ink);
+    }
+    response
+}
+
+/// A primary (accent-filled) button matching Sweet IME's `primary_button`.
+pub fn primary_button(ui: &Ui, text: &str) -> egui::Button<'static> {
+    accent_button(ui, text).min_size(Vec2::new(120.0, 34.0))
 }
 
 /// A Windows 11 style on/off switch (adapted from Sweet IME).
