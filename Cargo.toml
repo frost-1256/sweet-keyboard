@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/layout", "crates/view", "crates/preview"]
+members = ["crates/layout", "crates/view", "crates/fcitx", "crates/preview"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,7 @@ license = "MIT"
 [workspace.dependencies]
 sweet-keyboard-layout = { path = "crates/layout" }
 sweet-keyboard-view = { path = "crates/view" }
+sweet-keyboard-fcitx = { path = "crates/fcitx" }
 egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
 eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts"] }
 
