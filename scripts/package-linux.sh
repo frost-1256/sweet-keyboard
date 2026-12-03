@@ -139,9 +139,34 @@ printf 'PREFIX=%s\n' "$PREFIX" > "$conf_tmp"
 chmod 644 "$conf_tmp"
 mv -f "$conf_tmp" "${PREFIX}/share/sweet-keyboard/install.conf"
 
-# Replace binaries last so a partial failure keeps the previous version intact.
-install -Dm755 "$SCRIPT_DIR/files/bin/sweet-keyboard" "${PREFIX}/bin/sweet-keyboard"
-install -Dm755 "$SCRIPT_DIR/files/bin/sweet-keyboard-settings" "${PREFIX}/bin/sweet-keyboard-settings"
+# Stage both binaries in the destination directory first, then atomically swap
+# them into place so a disk-full error cannot leave a broken installation.
+bin_dir="${PREFIX}/bin"
+tmp_osk="$(mktemp "${bin_dir}/.sweet-keyboard.new.XXXXXX")"
+tmp_settings="$(mktemp "${bin_dir}/.sweet-keyboard-settings.new.XXXXXX")"
+cleanup_staged() {
+    rm -f "$tmp_osk" "$tmp_settings"
+}
+trap cleanup_staged EXIT
+cp "$SCRIPT_DIR/files/bin/sweet-keyboard" "$tmp_osk"
+chmod 755 "$tmp_osk"
+cp "$SCRIPT_DIR/files/bin/sweet-keyboard-settings" "$tmp_settings"
+chmod 755 "$tmp_settings"
+
+bak_osk=""
+if [ -e "${bin_dir}/sweet-keyboard" ]; then
+    bak_osk="$(mktemp "${bin_dir}/.sweet-keyboard.bak.XXXXXX")"
+    cp -p "${bin_dir}/sweet-keyboard" "$bak_osk"
+fi
+mv -f "$tmp_osk" "${bin_dir}/sweet-keyboard"
+if ! mv -f "$tmp_settings" "${bin_dir}/sweet-keyboard-settings"; then
+    if [ -n "$bak_osk" ] && [ -e "$bak_osk" ]; then
+        mv -f "$bak_osk" "${bin_dir}/sweet-keyboard" || true
+    fi
+    exit 1
+fi
+rm -f "$bak_osk"
+trap - EXIT
 
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "${PREFIX}/share/applications" 2>/dev/null || true

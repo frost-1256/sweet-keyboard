@@ -540,7 +540,7 @@ pub enum State {
 }
 
 enum Msg {
-    Checked(Result<Release, String>),
+    Checked(UpdateChannel, Result<Release, String>),
     Installed(Result<(), String>),
 }
 
@@ -576,8 +576,11 @@ impl Updater {
     }
 
     pub fn set_channel(&mut self, channel: UpdateChannel, ctx: &egui::Context) {
-        if self.channel != channel {
+        if self.channel != channel && !matches!(self.state, State::Downloading(_)) {
             self.channel = channel;
+            // Drop any in-flight check from the previous channel and start a fresh one.
+            self.rx = None;
+            self.state = State::Idle;
             self.check(ctx);
         }
     }
@@ -593,7 +596,7 @@ impl Updater {
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let res = fetch_latest(ch);
-            let _ = tx.send(Msg::Checked(res));
+            let _ = tx.send(Msg::Checked(ch, res));
             ctx.request_repaint();
         });
     }
@@ -622,14 +625,15 @@ impl Updater {
         let Ok(msg) = rx.try_recv() else { return };
         self.rx = None;
         match msg {
-            Msg::Checked(Ok(rel)) => {
+            Msg::Checked(ch, _) if ch != self.channel => {}
+            Msg::Checked(_, Ok(rel)) => {
                 if is_newer(&rel.version, &current()) {
                     self.state = State::Available(rel);
                 } else {
                     self.state = State::UpToDate;
                 }
             }
-            Msg::Checked(Err(e)) => self.state = State::Failed(e),
+            Msg::Checked(_, Err(e)) => self.state = State::Failed(e),
             Msg::Installed(Ok(())) => self.state = State::Installed,
             Msg::Installed(Err(e)) => self.state = State::Failed(e),
         }
