@@ -33,7 +33,33 @@ impl LayoutMode {
     }
 }
 
-/// Theme value in `config.toml`: either a name (`"sweet-dark"`, `"dracula"`)
+/// How the color theme is chosen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThemeChoice {
+    /// Follow Sweet IME's `~/.config/sweet-ime/config.txt` (falling back to
+    /// Sweet auto when Sweet IME has no config).
+    #[default]
+    SyncSweetIme,
+    /// Fixed theme index in `Theme::by_index`.
+    Fixed(usize),
+}
+
+fn parse_theme_choice(s: &str) -> Result<ThemeChoice, String> {
+    let norm: String = s
+        .trim()
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '_'))
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if matches!(norm.as_str(), "sync" | "sweetime") {
+        return Ok(ThemeChoice::SyncSweetIme);
+    }
+    Theme::index_from_str(s)
+        .map(ThemeChoice::Fixed)
+        .ok_or_else(|| format!("unknown theme {s:?} (valid: {})", valid_themes()))
+}
+
+/// Theme value in `config.toml`: either a name (`"sync"`, `"sweet-dark"`, `"dracula"`)
 /// or an index (`0`..`8`).
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(untagged)]
@@ -43,13 +69,12 @@ pub enum ThemeSpec {
 }
 
 impl ThemeSpec {
-    pub fn resolve(&self) -> Result<usize, String> {
+    pub fn resolve(&self) -> Result<ThemeChoice, String> {
         match self {
-            Self::Name(s) => Theme::index_from_str(s)
-                .ok_or_else(|| format!("unknown theme {s:?} (valid: {})", valid_themes())),
+            Self::Name(s) => parse_theme_choice(s),
             Self::Index(i) => {
                 if *i < sweet_keyboard_view::theme::NAMES.len() {
-                    Ok(*i)
+                    Ok(ThemeChoice::Fixed(*i))
                 } else {
                     Err(format!(
                         "theme index {i} is out of range (0..{})",
@@ -62,7 +87,7 @@ impl ThemeSpec {
 }
 
 pub fn valid_themes() -> String {
-    sweet_keyboard_view::theme::SLUGS.join(", ")
+    format!("sync, {}", sweet_keyboard_view::theme::SLUGS.join(", "))
 }
 
 /// Raw contents of `config.toml`. Every field is optional.
@@ -92,7 +117,7 @@ pub struct CliOverrides {
 pub struct Settings {
     /// Show the keyboard at start (and switch Fcitx5 to on-screen keyboard mode).
     pub show: bool,
-    pub theme: usize,
+    pub theme: ThemeChoice,
     pub layout: LayoutMode,
     pub keyboard: LayoutOptions,
     pub font: Option<PathBuf>,
@@ -102,7 +127,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             show: false,
-            theme: 0,
+            theme: ThemeChoice::SyncSweetIme,
             layout: LayoutMode::Phone,
             keyboard: LayoutOptions::default(),
             font: None,
@@ -176,12 +201,11 @@ fn merge(
     home: Option<&std::ffi::OsStr>,
 ) -> Result<Settings, String> {
     let theme = if let Some(raw) = cli.theme.as_deref() {
-        Theme::index_from_str(raw)
-            .ok_or_else(|| format!("unknown --theme {raw:?} (valid: {})", valid_themes()))?
+        parse_theme_choice(raw).map_err(|e| format!("--theme: {e}"))?
     } else if let Some(spec) = file.theme.as_ref() {
         spec.resolve()?
     } else {
-        0
+        ThemeChoice::SyncSweetIme
     };
 
     let layout = cli.layout.or(file.layout).unwrap_or_default();
@@ -256,7 +280,7 @@ font = "~/fonts/MyFont.ttf"
 "#;
         let file = parse_toml(src).unwrap();
         let settings = merge(&file, &CliOverrides::default(), Some(OsStr::new("/home/u"))).unwrap();
-        assert_eq!(settings.theme, 8);
+        assert_eq!(settings.theme, ThemeChoice::Fixed(8));
         assert_eq!(settings.layout, LayoutMode::Pc);
         assert_eq!(settings.keyboard.row_height, 64.0);
         assert!(settings.keyboard.number_row);
@@ -270,10 +294,22 @@ font = "~/fonts/MyFont.ttf"
     #[test]
     fn numeric_theme_and_japanese_theme_work() {
         let f1 = parse_toml("theme = 4").unwrap();
-        assert_eq!(merge(&f1, &CliOverrides::default(), None).unwrap().theme, 4);
+        assert_eq!(
+            merge(&f1, &CliOverrides::default(), None).unwrap().theme,
+            ThemeChoice::Fixed(4)
+        );
 
         let f2 = parse_toml("theme = '抹茶'").unwrap();
-        assert_eq!(merge(&f2, &CliOverrides::default(), None).unwrap().theme, 5);
+        assert_eq!(
+            merge(&f2, &CliOverrides::default(), None).unwrap().theme,
+            ThemeChoice::Fixed(5)
+        );
+
+        let f3 = parse_toml("theme = 'sync'").unwrap();
+        assert_eq!(
+            merge(&f3, &CliOverrides::default(), None).unwrap().theme,
+            ThemeChoice::SyncSweetIme
+        );
     }
 
     #[test]
@@ -295,7 +331,7 @@ font = "/a/font.ttf"
         };
         let settings = merge(&file, &cli, None).unwrap();
         assert!(settings.show);
-        assert_eq!(settings.theme, 6);
+        assert_eq!(settings.theme, ThemeChoice::Fixed(6));
         assert_eq!(settings.layout, LayoutMode::Phone);
         assert_eq!(settings.font.as_deref(), Some(Path::new("/b/font.ttf")));
     }
@@ -324,7 +360,7 @@ font = "/a/font.ttf"
         let src = include_str!("../../../data/config.example.toml");
         let file = parse_toml(src).unwrap();
         let settings = merge(&file, &CliOverrides::default(), None).unwrap();
-        assert_eq!(settings.theme, 1);
+        assert_eq!(settings.theme, ThemeChoice::SyncSweetIme);
         assert_eq!(settings.layout, LayoutMode::Phone);
         assert_eq!(settings.keyboard, LayoutOptions::default());
         assert_eq!(settings.font, None);

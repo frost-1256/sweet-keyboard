@@ -9,6 +9,7 @@
 mod config;
 #[cfg(target_os = "linux")]
 mod portal;
+mod sweet_sync;
 #[cfg(target_os = "linux")]
 mod uinput;
 #[cfg(target_os = "linux")]

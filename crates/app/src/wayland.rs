@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use crate::config::{LayoutMode, Settings};
+use crate::config::{LayoutMode, Settings, ThemeChoice};
 use crate::portal::PortalKeyboard;
+use crate::sweet_sync::{self, SweetThemeWatcher};
 use crate::uinput::UinputKeyboard;
 use crate::vkbd::{self, VirtualKeyboard};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
@@ -114,6 +115,9 @@ struct App {
     /// Sweet IME's keyboard interface answers.
     sweet: bool,
     guess: Guess,
+    /// Watches `~/.config/sweet-ime/config.txt` when `theme = "sync"`.
+    sweet_theme: Option<SweetThemeWatcher>,
+    system_dark: bool,
 }
 
 pub fn run(options: Settings) -> Result<(), Box<dyn Error>> {
@@ -145,7 +149,22 @@ pub fn run(options: Settings) -> Result<(), Box<dyn Error>> {
     if options.layout == LayoutMode::Pc {
         keyboard.set_pc(true);
     }
-    let osk = Osk::new(keyboard, Theme::by_index(options.theme, false));
+    let system_dark = sweet_sync::system_prefers_dark();
+    let (theme, sweet_theme) = match options.theme {
+        ThemeChoice::SyncSweetIme => {
+            let mut watcher = sweet_sync::config_dir().map(SweetThemeWatcher::new);
+            let synced = watcher.as_mut().and_then(|w| w.refresh(system_dark));
+            if synced.is_some() {
+                debug!("synced theme from Sweet IME config");
+            }
+            (
+                synced.unwrap_or_else(|| Theme::by_index(0, system_dark)),
+                watcher,
+            )
+        }
+        ThemeChoice::Fixed(idx) => (Theme::by_index(idx, system_dark), None),
+    };
+    let osk = Osk::new(keyboard, theme);
 
     let vk_manager = globals.bind(&qh, 1..=1, ()).ok();
     let uinput = if vk_manager.is_none() {
@@ -202,6 +221,8 @@ pub fn run(options: Settings) -> Result<(), Box<dyn Error>> {
         dirty: true,
         sweet: false,
         guess: Guess::default(),
+        sweet_theme,
+        system_dark,
     };
     if options.show {
         app.show();
@@ -229,7 +250,22 @@ impl App {
         self.start.elapsed().as_millis() as u64
     }
 
+    fn sync_theme(&mut self) {
+        let Some(watcher) = self.sweet_theme.as_mut() else {
+            return;
+        };
+        if let Some(theme) = watcher.refresh(self.system_dark)
+            && theme != self.osk.theme
+        {
+            debug!("reloaded theme from Sweet IME config");
+            self.osk.theme = theme;
+            self.renderer.invalidate();
+            self.dirty = true;
+        }
+    }
+
     fn show(&mut self) {
+        self.sync_theme();
         if self.layer.is_some() {
             return;
         }
@@ -313,6 +349,8 @@ impl App {
                         self.osk.keyboard.set_english(true);
                     } else if name != sweet_keyboard_fcitx::commands::SWEET_IM {
                         self.osk.keyboard.set_english(false);
+                    } else {
+                        self.sync_theme();
                     }
                 }
                 Notification::Learned(Learned::SweetAvailable(on)) => {

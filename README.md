@@ -109,7 +109,7 @@ install -Dm644 data/config.example.toml ~/.config/sweet-keyboard/config.toml
 
 | キー | 型 | 既定値 | 説明 |
 |---|---|---|---|
-| `theme` | 文字列 または 整数 | `"auto"` (`0`) | テーマ名または番号（`0`〜`8`）。一覧は下記参照 |
+| `theme` | 文字列 または 整数 | `"sync"` | テーマ名（`"sync"` で Sweet IME の設定に自動同期）または番号（`0`〜`8`）。一覧は下記参照 |
 | `layout` | `"phone"` \| `"pc"` | `"phone"` | 起動時の配列（スマホ風 QWERTY / US PC 配列） |
 | `row_height` | 数値 (dp) | `58.0` | 行の高さ（`24.0`〜`120.0`。PC 配列は約 0.85 倍） |
 | `number_row` | 真偽値 | `false` | スマホ配列で数字段を常時表示する（`false` なら上段長押し） |
@@ -118,9 +118,10 @@ install -Dm644 data/config.example.toml ~/.config/sweet-keyboard/config.toml
 
 ### テーマ一覧
 
-| 番号 | 設定名（`theme`） | 日本語名 |
+| 番号 | 設定名（`theme`） | 日本語名 / 説明 |
 |---|---|---|
-| `0` | `auto` | Sweet（現状はライト相当） |
+| — | `sync`（既定） | Sweet IME（`~/.config/sweet-ime/config.txt` / `user_theme.txt`）に自動同期 |
+| `0` | `auto` | Sweet（システムのライト/ダークに追従） |
 | `1` | `sweet-light` | Sweet ライト |
 | `2` | `sweet-dark` | Sweet ダーク |
 | `3` | `material` | Material 3 |

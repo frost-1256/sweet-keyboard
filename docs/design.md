@@ -6,7 +6,7 @@ Linux / Fcitx5 向けのオンスクリーンキーボード（OSK）。
 - 第一のターゲットは **Sweet IME（fcitx5 アドオン `sweetime`）との併用**。
 - Mozc など他のエンジンでも使えるようにする（エンジンに合わせて送り方を切り替える）。
 - UI は **egui** で、軽く速く作る。
-- **QWERTY を優先して作る。** 12 キー（かなフリック）は後回し。
+- **QWERTY（スマホ風配列）と US PC 配列を対象とする。** 12 キー（かなフリック）には対応しない（決定、2026-12-03）。
 
 ## 1. 構想
 
@@ -126,7 +126,7 @@ Sweet IME の fcitx5 アドオンは fcitx5 のプロセス内で動いている
 - バージョンは、インターフェース名の末尾の数字で管理する。OSK は、このオブジェクトが無い場合（古い Sweet IME）でも、通常のキー入力だけで動くようにする。
 - 実装は sweet-ime リポジトリ（`crates/fcitx5/cpp/engine.cpp` と Rust 側の C ABI）への別 PR になる。
 - Sweet IME の候補は `CommonCandidateList`（1 ページぶんだけ、ページングはエンジン側）。OSK の候補バーは「今のページ」を出す。次のページへは Space / Page_Down キーを送って進める。
-- Sweet IME と同じテーマ名・配色を使う（`crates/engine/src/theme.rs` と Android の `Theme.java`）。将来は Sweet IME の設定ファイルからテーマを読んで同期する。
+- Sweet IME と同じテーマ名・配色を使う（`crates/engine/src/theme.rs` と Android の `Theme.java`）。既定（`theme = "sync"`）では `~/.config/sweet-ime/config.txt`（および `theme = custom` のときは `user_theme.txt`）を読み込んで自動同期し、OSK の表示時・`sweetime` 切替時に更新を反映する（`crates/app/src/sweet_sync.rs`）。システム設定のライト/ダークは `org.freedesktop.portal.Settings`（`color-scheme`）から取得する。
 
 ### Mozc（`mozc`）ほか汎用
 

@@ -6,7 +6,8 @@
 # コマンドライン引数（--theme / --layout / --pc / --font）が指定された場合はそちらが優先されます。
 
 # テーマ名または番号 (0〜8)
-#   "auto" (0): Sweet（現状はライト相当）
+#   "sync"        : Sweet IME の設定 (~/.config/sweet-ime/config.txt / user_theme.txt) に自動同期（既定）
+#   "auto" (0)    : Sweet（デスクトップのライト/ダーク設定に追従）
 #   "sweet-light" (1): Sweet ライト
 #   "sweet-dark"  (2): Sweet ダーク
 #   "material"    (3): Material 3
@@ -15,7 +16,7 @@
 #   "midnight"    (6): ミッドナイト
 #   "lavender"    (7): ラベンダー
 #   "dracula"     (8): Dracula
-theme = "sweet-light"
+theme = "sync"
 
 # 起動時の配列: "phone"（スマホ風 QWERTY）または "pc"（US PC 配列）
 # キーボード上部のツールバーのアイコンからいつでも切り替えられます。
