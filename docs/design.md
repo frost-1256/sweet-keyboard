@@ -119,7 +119,19 @@ Sweet IME の fcitx5 アドオンは fcitx5 のプロセス内で動いている
 - かなフリック: かなを**ローマ字列に変換して keysym 列で送る**（あ→`a`, か→`k a`, ん→`n n`, ぁ→`x a`, ー→`minus`, 、→`comma`, 。→`period`）。
 - 小゛゜キー: 直前に打ったかなを OSK 側で覚えておき、`BackSpace` + 変化後のかなのローマ字を送る（例: か → が）。
 - 記号: 対応する keysym があれば keysym、無い文字は Unicode keysym で送る。受け付けないエンジンへのフォールバックは要検証。
-- keycode は 0 で送る想定。fcitx5-mozc が keycode を見るケースがあるので要検証。必要なら XKB keymap から keysym→keycode を引く。
+- keycode は 0 で送る。QWERTY のローマ字入力では、fcitx5-mozc でも問題なかった（下の確認結果）。かな入力モードなど keycode を見る設定は未確認。
+
+#### fcitx5-mozc で確認したこと（2026-12-03、WSL の Ubuntu 24.04、fcitx5 5.1.7、fcitx5-mozc 2.28）
+
+`E2E_IM=mozc tests/e2e/run-sway.sh` で、かんじ → Space ×2 → 次のページ → 前のページ → 1 つ目の候補 → Enter と入力し、foot に「感じ」が届いた。
+
+- 地球儀キーは `Zenkaku_Hankaku` を送り、fcitx5 が `keyboard-us` ⇔ `mozc` を切り替える。
+- **Mozc は root で動かない。** `mozc_server` は root で起動すると何も出さずに終わる。そのため fcitx5-mozc は、サーバーを待つ間 fcitx5 全体を 80 秒ほど止めてしまう。テストは一般ユーザー（WSL では `osktest`）で行う。
+- 候補は `textWithComment` の形で来る（例: `カンジ [[全] カタカナ]`）。OSK は末尾の ` [...]` を注釈とみなし、小さく薄い色で出す。
+- 候補は 1 ページ 9 件で、`has_prev` / `has_next` が来る。OSK は候補バーの右端（隠すボタンの左）に ◀ ▶ を出し、`PrevPage` / `NextPage` を呼ぶ。
+- クライアントが preedit を表示するので、`UpdatePreeditArea` はいつも空になる。そこで OSK は、送ったキーと候補の有無から「変換中かどうか」を推測する（`crates/fcitx/src/guess.rs`）。1 回目の Space で Mozc は候補一覧を閉じるが、推測では変換中のままになるので、Space は「次候補」、Enter は「確定」と表示される。
+  - 推測の限界: BackSpace で読みを全部消しても、それはわからない。次に確定するか IM が切り替わるまで「変換」「確定」の表示が残る（キーの動きには影響しない）。
+- ページを送ったあと、候補バーのカーソルは新しいページの先頭を指す。一方、アプリ側の変換中の文字は Mozc の選択（前のページの候補）のままになる。これは fcitx5 と Mozc の挙動。
 
 ## 4. 画面・ウィンドウ
 

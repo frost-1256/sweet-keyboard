@@ -33,6 +33,9 @@ pub enum Event {
     Undo,
     /// Hide the keyboard.
     Hide,
+    /// Show the engine's previous or next page of candidates.
+    PrevPage,
+    NextPage,
 }
 
 /// The candidates from the engine (Fcitx5's `UpdateCandidateArea`).
@@ -40,6 +43,28 @@ pub enum Event {
 pub struct Candidates {
     pub items: Vec<String>,
     pub cursor: Option<usize>,
+    /// The engine pages its candidates (Mozc shows nine at a time).
+    pub has_prev: bool,
+    pub has_next: bool,
+}
+
+impl Candidates {
+    fn paged(&self) -> bool {
+        self.has_prev || self.has_next
+    }
+}
+
+/// Width of each page button in the candidate bar.
+const PAGE_BUTTON: f32 = 36.0;
+const COMMENT_TEXT: f32 = 12.0;
+
+/// Splits Fcitx5's "text [comment]" (Mozc's "カンジ [[全] カタカナ]") so the
+/// comment can be drawn smaller.
+fn split_comment(s: &str) -> (&str, Option<&str>) {
+    match s.find(" [") {
+        Some(i) if i > 0 && s.ends_with(']') => (&s[..i], Some(&s[i + 1..])),
+        _ => (s, None),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,6 +72,8 @@ enum BarTarget {
     Candidate(usize),
     Undo,
     Hide,
+    PrevPage,
+    NextPage,
 }
 
 #[derive(Clone, Debug)]
@@ -231,6 +258,8 @@ impl Osk {
                     Some(BarTarget::Candidate(i)) => vec![Event::SelectCandidate(i)],
                     Some(BarTarget::Undo) => vec![Event::Undo],
                     Some(BarTarget::Hide) => vec![Event::Hide],
+                    Some(BarTarget::PrevPage) => vec![Event::PrevPage],
+                    Some(BarTarget::NextPage) => vec![Event::NextPage],
                     None => Vec::new(),
                 },
                 _ => Vec::new(),
@@ -271,7 +300,12 @@ impl Osk {
     }
 
     fn candidate_area(&self) -> (f32, f32) {
-        (0.0, (self.width - BAR_BUTTON).max(0.0))
+        let pages = if self.candidates.paged() {
+            2.0 * PAGE_BUTTON
+        } else {
+            0.0
+        };
+        (0.0, (self.width - BAR_BUTTON - pages).max(0.0))
     }
 
     fn max_scroll(&self) -> f32 {
@@ -286,6 +320,14 @@ impl Osk {
         }
         if self.candidates.items.is_empty() {
             return (x < BAR_BUTTON && self.keyboard.undo_available()).then_some(BarTarget::Undo);
+        }
+        let (_, right) = self.candidate_area();
+        if self.candidates.paged() && x >= right {
+            return if x < right + PAGE_BUTTON {
+                self.candidates.has_prev.then_some(BarTarget::PrevPage)
+            } else {
+                self.candidates.has_next.then_some(BarTarget::NextPage)
+            };
         }
         let x = x + self.bar_scroll;
         self.candidate_spans
@@ -336,12 +378,44 @@ impl Osk {
             return;
         }
 
-        let font = FontId::proportional(CANDIDATE_TEXT);
+        if self.candidates.paged() {
+            let (_, right) = self.candidate_area();
+            for (i, (icon, on)) in [
+                (Icon::Left, self.candidates.has_prev),
+                (Icon::Right, self.candidates.has_next),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let x = origin.x + right + PAGE_BUTTON * (i as f32 + 0.5);
+                let ink = if on {
+                    t.text
+                } else {
+                    t.sub_text.gamma_multiply(0.4)
+                };
+                icons::draw(painter, AnyIcon::Key(icon), pos2(x, center_y), 20.0, ink);
+            }
+        }
+
         let galleys: Vec<_> = self
             .candidates
             .items
             .iter()
-            .map(|s| painter.layout_no_wrap(s.clone(), font.clone(), t.text))
+            .map(|s| {
+                let (text, comment) = split_comment(s);
+                let mut job = egui::text::LayoutJob::default();
+                let format = |size, color| egui::TextFormat {
+                    font_id: FontId::proportional(size),
+                    color,
+                    valign: egui::Align::Center,
+                    ..Default::default()
+                };
+                job.append(text, 0.0, format(CANDIDATE_TEXT, t.text));
+                if let Some(c) = comment {
+                    job.append(c, 4.0, format(COMMENT_TEXT, t.sub_text));
+                }
+                painter.layout_job(job)
+            })
             .collect();
         self.candidate_spans.clear();
         let mut x = 0.0;
@@ -569,4 +643,58 @@ fn draw_centered(painter: &Painter, label: &str, size: f32, color: Color32, cent
         )
     };
     painter.galley(pos2(x, y), galley, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn osk_with(candidates: Candidates) -> Osk {
+        let mut osk = Osk::new(Keyboard::default(), Theme::sweet(false));
+        osk.ensure_layout(400.0);
+        osk.set_candidates(candidates);
+        osk
+    }
+
+    #[test]
+    fn comments_split_off_the_candidate() {
+        assert_eq!(
+            split_comment("カンジ [[全] カタカナ]"),
+            ("カンジ", Some("[[全] カタカナ]"))
+        );
+        assert_eq!(
+            split_comment("かん [ひらがな]"),
+            ("かん", Some("[ひらがな]"))
+        );
+        assert_eq!(split_comment("[a]"), ("[a]", None));
+        assert_eq!(split_comment("漢字"), ("漢字", None));
+    }
+
+    #[test]
+    fn page_buttons_sit_left_of_the_hide_button() {
+        let mut osk = osk_with(Candidates {
+            items: vec!["感じ".into(), "漢字".into()],
+            cursor: Some(0),
+            has_prev: false,
+            has_next: true,
+        });
+        let next = 400.0 - BAR_BUTTON - PAGE_BUTTON / 2.0;
+        let prev = next - PAGE_BUTTON;
+        let tap = |osk: &mut Osk, x: f32| {
+            osk.pointer_down(0, pos2(x, 20.0), 0);
+            osk.pointer_up(0, 50)
+        };
+        assert_eq!(tap(&mut osk, next), [Event::NextPage]);
+        assert!(tap(&mut osk, prev).is_empty(), "no previous page");
+        assert_eq!(tap(&mut osk, 390.0), [Event::Hide]);
+    }
+
+    #[test]
+    fn unpaged_candidates_have_no_page_buttons() {
+        let osk = osk_with(Candidates {
+            items: vec!["感じ".into()],
+            ..Default::default()
+        });
+        assert_eq!(osk.candidate_area(), (0.0, 400.0 - BAR_BUTTON));
+    }
 }

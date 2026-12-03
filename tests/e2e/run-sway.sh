@@ -1,40 +1,50 @@
 #!/bin/sh
-# End-to-end check of sweet-keyboard with Sweet IME: a private D-Bus
-# session with a headless sway, fcitx5 with the Sweet IME add-on, foot as
-# the text field and the keyboard. Taps keys through a virtual pointer,
-# saves screenshots and checks what foot received.
+# End-to-end check of sweet-keyboard: a private D-Bus session with a
+# headless sway, fcitx5 with Sweet IME or Mozc, foot as the text field and
+# the keyboard. Types かんじ by tapping keys through a virtual pointer,
+# picks the first candidate, saves screenshots and checks what foot
+# received.
 #
-#   tests/e2e/run-sway.sh SWEET_IME_PACKAGE OUT_DIR
+#   tests/e2e/run-sway.sh OUT_DIR
 #
-# SWEET_IME_PACKAGE holds lib/fcitx5/sweetime.so and share/ (a Sweet IME
-# build with io.github.sweetime.Keyboard1). Set SWEET_IME_DICT to its
-# system.dict. Build first:
+# E2E_IM picks the engine: sweetime (default) or mozc.
+# - sweetime: set SWEET_IME_PACKAGE to a Sweet IME build (lib/fcitx5/
+#   sweetime.so and share/, with io.github.sweetime.Keyboard1) and
+#   SWEET_IME_DICT to its system.dict.
+# - mozc: needs fcitx5-mozc installed.
+# E2E_EXPECT is the text foot must receive (default 感じ).
+# Build first:
 #   cargo build --release -p sweet-keyboard --bin sweet-keyboard --example vtap
 # Needs fcitx5 (5.1+, with the virtualkeyboard add-on), sway, foot, grim,
-# dbus-run-session and the Noto Sans CJK fonts. Exits non-zero unless foot
-# received 感じ.
+# dbus-run-session and the Noto Sans CJK fonts.
 set -u
-pkg=$(readlink -f "${1:?usage: run-sway.sh SWEET_IME_PACKAGE OUT_DIR}")
-out=$(readlink -f "${2:?usage: run-sway.sh SWEET_IME_PACKAGE OUT_DIR}")
+out=$(readlink -f "${1:?usage: run-sway.sh OUT_DIR}")
+im=${E2E_IM:-sweetime}
+expect=${E2E_EXPECT:-感じ}
 bin=$(readlink -f "${CARGO_TARGET_DIR:-$(dirname "$0")/../../target}/release")
-: "${SWEET_IME_DICT:?set SWEET_IME_DICT to Sweet IME's system.dict}"
+pkg=
+if [ "$im" = sweetime ]; then
+    pkg=$(readlink -f "${SWEET_IME_PACKAGE:?set SWEET_IME_PACKAGE to a Sweet IME build}")
+    : "${SWEET_IME_DICT:?set SWEET_IME_DICT to Sweet IME's system.dict}"
+    export SWEET_IME_DICT
+fi
 rm -rf "$out"; mkdir -p "$out"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/config/fcitx5" "$tmp/data" "$tmp/run" "$tmp/config/sway"
+mkdir -p "$tmp/config/fcitx5" "$tmp/data" "$tmp/run" "$tmp/config/sway" "$tmp/home"
 chmod 700 "$tmp/run"
 cat > "$tmp/config/fcitx5/profile" <<PROFILE
 [Groups/0]
 Name=Default
 Default Layout=us
-DefaultIM=sweetime
+DefaultIM=$im
 
 [Groups/0/Items/0]
 Name=keyboard-us
 Layout=
 
 [Groups/0/Items/1]
-Name=sweetime
+Name=$im
 Layout=
 
 [GroupOrder]
@@ -45,14 +55,24 @@ output HEADLESS-1 resolution 1024x768
 default_border none
 SWAY
 
-export XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" XDG_RUNTIME_DIR="$tmp/run"
-export SWEET_NO_UPDATE_CHECK=1 SWEET_KEYBOARD_DEBUG=1 SWEET_IME_DICT
-export FCITX_ADDON_DIRS="$pkg/lib/fcitx5${FCITX_ADDON_DIRS:+:$FCITX_ADDON_DIRS}:/usr/lib/x86_64-linux-gnu/fcitx5"
-export XDG_DATA_DIRS="$pkg/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+# Mozc keeps its user data under $HOME/.mozc.
+export HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" XDG_RUNTIME_DIR="$tmp/run"
+export SWEET_NO_UPDATE_CHECK=1 SWEET_KEYBOARD_DEBUG=1
+if [ -n "$pkg" ]; then
+    export FCITX_ADDON_DIRS="$pkg/lib/fcitx5${FCITX_ADDON_DIRS:+:$FCITX_ADDON_DIRS}:/usr/lib/x86_64-linux-gnu/fcitx5"
+    export XDG_DATA_DIRS="$pkg/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+fi
 unset WAYLAND_DISPLAY DISPLAY
 
+# Mozc pages its candidates: also tap the next-page button (x=962) and the
+# previous-page button (x=926), left of the hide button.
+paging=
+if [ "$im" = mozc ]; then
+    paging='962,506 sleep:300 run:grim\ $out/4b-next-page.png 926,506 sleep:300'
+fi
+
 dbus-run-session -- sh -c '
-    out=$1; tmp=$2; bin=$3
+    out=$1; tmp=$2; bin=$3; paging=$4
     WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
         sway -c "$tmp/config/sway/config" >"$out/sway.log" 2>&1 &
     for i in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/wayland-1" ] && break; sleep 0.2; done
@@ -66,22 +86,26 @@ dbus-run-session -- sh -c '
     # 1024x768: the keyboard is 284 dp tall, its 44 dp candidate bar starts
     # at y=484 and the key rows (58 dp) at y=532; ten keys are 102.4 dp wide.
     # The first input method is keyboard-us, so the keyboard starts in
-    # English: the globe key (x=307) switches to Sweet IME. Then
-    # k a n j i, Space twice (candidate list), the first candidate, and
-    # Enter twice (the second sends the newline foot hands to cat).
+    # English: the globe key (x=307) switches to the Japanese engine. Then
+    # k a n j i, Space (convert), Space (candidate list), the page buttons
+    # for Mozc, the first candidate, and Enter twice (the second sends the
+    # newline foot hands to cat).
+    eval "set -- $paging"
     "$bin/examples/vtap" 1024 768 \
         "run:grim $out/1-start.png" \
         307,735 sleep:500 "run:grim $out/2-japanese.png" \
         768,619 51,619 717,677 666,619 768,561 "run:grim $out/3-kanji.png" \
-        461,735 461,735 sleep:500 "run:grim $out/4-candidates.png" \
+        461,735 sleep:300 "run:grim $out/4a-converted.png" \
+        461,735 sleep:500 "run:grim $out/4-candidates.png" \
+        "$@" \
         40,506 sleep:300 "run:grim $out/5-picked.png" \
         947,735 947,735 sleep:500 "run:grim $out/6-done.png" >"$out/vtap.log" 2>&1
-    pkill -f "$bin/sweet-keyboard"; pkill foot; pkill fcitx5; pkill sway
+    pkill -f "$bin/sweet-keyboard"; pkill foot; pkill fcitx5; pkill mozc_server; pkill sway
     wait 2>/dev/null
-' sh "$out" "$tmp" "$bin"
+' sh "$out" "$tmp" "$bin" "$paging"
 
 echo "typed: $(cat "$out/typed.txt" 2>/dev/null | head -1)"
-if grep -q '感じ' "$out/typed.txt" 2>/dev/null; then
+if grep -q "$expect" "$out/typed.txt" 2>/dev/null; then
     echo PASSED
 else
     echo "FAILED; logs in $out"

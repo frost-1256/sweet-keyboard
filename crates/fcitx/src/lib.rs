@@ -11,6 +11,7 @@
 //! called after each one so the UI can repaint.
 
 pub mod commands;
+pub mod guess;
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};

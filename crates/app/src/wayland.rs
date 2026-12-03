@@ -32,6 +32,7 @@ use smithay_client_toolkit::{
     delegate_compositor, delegate_layer, delegate_output, delegate_pointer, delegate_registry,
     delegate_seat, delegate_shm, delegate_touch, registry_handlers,
 };
+use sweet_keyboard_fcitx::guess::Guess;
 use sweet_keyboard_fcitx::{Client, Command, Learned, Notification};
 use sweet_keyboard_layout::{Keyboard, Output};
 use sweet_keyboard_view::soft::{SoftRenderer, Target, render_osk};
@@ -87,7 +88,7 @@ struct App {
 
     /// Sweet IME's keyboard interface answers.
     sweet: bool,
-    candidates_shown: bool,
+    guess: Guess,
 }
 
 pub fn run(options: Options) -> Result<(), Box<dyn Error>> {
@@ -145,7 +146,7 @@ pub fn run(options: Options) -> Result<(), Box<dyn Error>> {
         start: Instant::now(),
         dirty: true,
         sweet: false,
-        candidates_shown: false,
+        guess: Guess::default(),
     };
     if options.show {
         app.show();
@@ -207,25 +208,31 @@ impl App {
             match n {
                 Notification::Show => self.show(),
                 Notification::Hide => self.hide(),
-                Notification::Candidates { items, cursor, .. } => {
-                    self.candidates_shown = !items.is_empty();
+                Notification::Candidates {
+                    items,
+                    cursor,
+                    has_prev,
+                    has_next,
+                    ..
+                } => {
+                    self.guess.candidates(!items.is_empty());
                     let cursor = usize::try_from(cursor).ok().filter(|&c| c < items.len());
-                    self.osk.set_candidates(Candidates { items, cursor });
-                    if !self.sweet {
-                        // Other engines: guess from the candidates (most
-                        // apps show the preedit themselves).
-                        self.osk.keyboard.set_state(self.candidates_shown, false);
-                    }
+                    self.osk.set_candidates(Candidates {
+                        items,
+                        cursor,
+                        has_prev,
+                        has_next,
+                    });
+                    self.apply_guess();
                 }
                 Notification::Preedit(text) => {
-                    if !self.sweet {
-                        self.osk
-                            .keyboard
-                            .set_state(!text.is_empty() || self.candidates_shown, false);
-                    }
+                    self.guess.preedit(!text.is_empty());
+                    self.apply_guess();
                 }
                 Notification::ImActivated(name)
                 | Notification::Learned(Learned::InputMethod(name)) => {
+                    self.guess.reset();
+                    self.apply_guess();
                     // The keyboard layouts are English; Sweet IME reports its own mode.
                     if name.starts_with("keyboard-") {
                         self.osk.keyboard.set_english(true);
@@ -259,21 +266,42 @@ impl App {
         }
     }
 
+    /// Engines other than Sweet IME do not report whether they are
+    /// composing: show the guess.
+    fn apply_guess(&mut self) {
+        if !self.sweet {
+            let (composing, converting) = self.guess.state();
+            self.osk.keyboard.set_state(composing, converting);
+        }
+    }
+
     fn handle(&mut self, events: Vec<Event>) {
         for e in events {
             debug!("event {e:?}");
             self.dirty = true;
             let cmd = match e {
-                Event::Output(Output::Key { keysym, state }) => Command::Key { keysym, state },
+                Event::Output(Output::Key { keysym, state }) => {
+                    self.guess.key(keysym);
+                    Command::Key { keysym, state }
+                }
                 Event::Output(Output::HalfSpace) => Command::HalfSpace,
-                Event::Output(Output::ToggleMode) => Command::ToggleMode,
-                Event::SelectCandidate(i) => Command::SelectCandidate(i as i32),
+                Event::Output(Output::ToggleMode) => {
+                    self.guess.reset();
+                    Command::ToggleMode
+                }
+                Event::SelectCandidate(i) => {
+                    self.guess.selected();
+                    Command::SelectCandidate(i as i32)
+                }
                 Event::Undo => Command::Undo,
+                Event::PrevPage => Command::PrevPage,
+                Event::NextPage => Command::NextPage,
                 Event::Hide => {
                     self.hide();
                     Command::Hide
                 }
             };
+            self.apply_guess();
             self.client.send(cmd);
         }
     }

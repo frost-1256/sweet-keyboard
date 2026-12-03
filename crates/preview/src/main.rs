@@ -120,6 +120,8 @@ impl App {
                 Event::SelectCandidate(i) => format!("SelectCandidate({i})"),
                 Event::Undo => "Undo".into(),
                 Event::Hide => "Hide".into(),
+                Event::PrevPage => "PrevPage".into(),
+                Event::NextPage => "NextPage".into(),
             };
             println!("{text}");
             self.log.push_str(&text);
@@ -222,19 +224,23 @@ fn find(kb: &Keyboard, pred: impl Fn(&sweet_keyboard_layout::Key) -> bool) -> Op
 }
 
 fn sample_candidates() -> Candidates {
+    // As Mozc sends them: comments in brackets, nine to a page.
     let items = [
         "変換",
         "返還",
         "編纂",
-        "へんかん",
-        "ヘンカン",
+        "へんかん [ひらがな]",
+        "ヘンカン [[全] カタカナ]",
         "偏官",
         "変換候補",
         "返還金",
+        "変幻",
     ];
     Candidates {
         items: items.iter().map(|s| s.to_string()).collect(),
         cursor: Some(0),
+        has_prev: false,
+        has_next: true,
     }
 }
 
