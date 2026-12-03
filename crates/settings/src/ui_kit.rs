@@ -315,7 +315,13 @@ pub fn badge(ui: &mut Ui, text: &str, fill: Color32, ink: Color32) {
 /// A compact accent-colored button.
 pub fn accent_button(ui: &Ui, text: &str) -> egui::Button<'static> {
     let fill = accent_button_fill(ui.visuals().selection.bg_fill);
-    egui::Button::new(RichText::new(text.to_owned()).color(Color32::WHITE)).fill(fill)
+    egui::Button::new(
+        RichText::new(text.to_owned())
+            .size(13.5)
+            .color(Color32::WHITE),
+    )
+    .fill(fill)
+    .wrap_mode(egui::TextWrapMode::Extend)
 }
 
 /// A preset/segment pill button.
