@@ -240,7 +240,7 @@ pub fn setting_row(ui: &mut Ui, title: &str, desc: &str, control: impl FnOnce(&m
     let resp = ui.horizontal(|ui| {
         ui.set_min_height(prev_h);
         let left = ui.allocate_ui_with_layout(
-            vec2((total_w * 0.62).max(180.0), prev_h),
+            vec2((total_w * 0.54).max(160.0), prev_h),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.vertical(|ui| {

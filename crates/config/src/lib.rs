@@ -106,6 +106,42 @@ pub fn valid_themes() -> String {
     format!("sync, {}", sweet_keyboard_view::theme::SLUGS.join(", "))
 }
 
+/// Which release channel the in-app updater follows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Beta,
+    Alpha,
+}
+
+impl UpdateChannel {
+    pub const ALL: [Self; 3] = [Self::Stable, Self::Beta, Self::Alpha];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Stable => "正式版",
+            Self::Beta => "ベータ版",
+            Self::Alpha => "アルファ版",
+        }
+    }
+
+    /// The channel a version string belongs to.
+    pub fn of(version: &str) -> Self {
+        let v = version.trim().trim_start_matches('v');
+        match v.split('+').next().unwrap_or("").split_once('-') {
+            None => Self::Stable,
+            Some((_, pre)) if pre.starts_with("alpha") => Self::Alpha,
+            Some(_) => Self::Beta,
+        }
+    }
+
+    pub fn offers(self, version: &str) -> bool {
+        Self::of(version) <= self
+    }
+}
+
 /// Raw contents of `config.toml`. Every field is optional.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -116,6 +152,8 @@ pub struct FileConfig {
     pub number_row: Option<bool>,
     pub punctuation_width: Option<f32>,
     pub font: Option<PathBuf>,
+    pub update_check: Option<bool>,
+    pub update_channel: Option<UpdateChannel>,
 }
 
 /// Command-line overrides applied on top of [`FileConfig`].
@@ -137,6 +175,8 @@ pub struct Settings {
     pub layout: LayoutMode,
     pub keyboard: LayoutOptions,
     pub font: Option<PathBuf>,
+    pub update_check: bool,
+    pub update_channel: UpdateChannel,
 }
 
 impl Default for Settings {
@@ -147,6 +187,8 @@ impl Default for Settings {
             layout: LayoutMode::Phone,
             keyboard: LayoutOptions::default(),
             font: None,
+            update_check: true,
+            update_channel: UpdateChannel::Stable,
         }
     }
 }
@@ -173,6 +215,8 @@ impl Settings {
                 .as_ref()
                 .filter(|p| !p.as_os_str().is_empty())
                 .cloned(),
+            update_check: Some(self.update_check),
+            update_channel: Some(self.update_channel),
         }
     }
 }
@@ -329,6 +373,8 @@ fn merge(
         layout,
         keyboard,
         font,
+        update_check: file.update_check.unwrap_or(true),
+        update_channel: file.update_channel.unwrap_or_default(),
     })
 }
 
@@ -393,6 +439,8 @@ font = "~/fonts/MyFont.ttf"
                 punctuation_width: 1.25,
             },
             font: Some(PathBuf::from("/usr/share/fonts/test.ttf")),
+            update_check: false,
+            update_channel: UpdateChannel::Beta,
         };
         let toml = format_toml(&original.to_file_config()).unwrap();
         let parsed = parse_toml(&toml).unwrap();
