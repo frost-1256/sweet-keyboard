@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use egui::epaint::textures::TexturesDelta;
-use egui::epaint::{ClippedPrimitive, ImageData, Mesh, Primitive, TextureId, Vertex};
+use egui::epaint::{ClippedPrimitive, ClippedShape, ImageData, Mesh, Primitive, TextureId, Vertex};
 use egui::{Color32, Pos2};
 
 struct Texture {
@@ -45,10 +45,24 @@ impl Texture {
     }
 }
 
-/// Keeps egui's textures and draws its primitives.
+/// Damaged rectangle in physical buffer pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Damage {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// Keeps egui's textures and previous frame's shapes to redraw only the
+/// damaged region.
 #[derive(Default)]
 pub struct SoftRenderer {
     textures: HashMap<TextureId, Texture>,
+    prev_shapes: Vec<ClippedShape>,
+    prev_size: (usize, usize),
+    prev_ppp_bits: u32,
+    prev_clear: Color32,
 }
 
 /// A target buffer: `width` x `height` pixels of `0xAARRGGBB`, premultiplied.
@@ -98,6 +112,11 @@ impl SoftRenderer {
         }
     }
 
+    /// Forces the next [`render_osk`] call to redraw the entire buffer.
+    pub fn invalidate(&mut self) {
+        self.prev_shapes.clear();
+    }
+
     /// Fills the target with `clear` and draws `primitives` at `pixels_per_point`.
     pub fn render(
         &self,
@@ -106,7 +125,41 @@ impl SoftRenderer {
         pixels_per_point: f32,
         clear: Color32,
     ) {
-        target.pixels.fill(argb(clear));
+        self.render_region(
+            target,
+            primitives,
+            pixels_per_point,
+            clear,
+            [0, 0, target.width as i64, target.height as i64],
+        );
+    }
+
+    /// Clears and redraws only `region` (`[min_x, min_y, max_x, max_y]` in
+    /// physical pixels).
+    pub fn render_region(
+        &self,
+        target: &mut Target<'_>,
+        primitives: &[ClippedPrimitive],
+        pixels_per_point: f32,
+        clear: Color32,
+        region: [i64; 4],
+    ) {
+        let rx0 = region[0].clamp(0, target.width as i64) as usize;
+        let ry0 = region[1].clamp(0, target.height as i64) as usize;
+        let rx1 = region[2].clamp(0, target.width as i64) as usize;
+        let ry1 = region[3].clamp(0, target.height as i64) as usize;
+        if rx0 >= rx1 || ry0 >= ry1 {
+            return;
+        }
+        let bg = argb(clear);
+        if rx0 == 0 && rx1 == target.width && ry0 == 0 && ry1 == target.height {
+            target.pixels.fill(bg);
+        } else {
+            for y in ry0..ry1 {
+                let row = y * target.width;
+                target.pixels[row + rx0..row + rx1].fill(bg);
+            }
+        }
         for p in primitives {
             let Primitive::Mesh(mesh) = &p.primitive else {
                 continue;
@@ -115,10 +168,16 @@ impl SoftRenderer {
                 continue;
             };
             let clip = [
-                (p.clip_rect.min.x * pixels_per_point).round().max(0.0) as i64,
-                (p.clip_rect.min.y * pixels_per_point).round().max(0.0) as i64,
-                ((p.clip_rect.max.x * pixels_per_point).round() as i64).min(target.width as i64),
-                ((p.clip_rect.max.y * pixels_per_point).round() as i64).min(target.height as i64),
+                (p.clip_rect.min.x * pixels_per_point)
+                    .round()
+                    .max(0.0)
+                    .max(rx0 as f32) as i64,
+                (p.clip_rect.min.y * pixels_per_point)
+                    .round()
+                    .max(0.0)
+                    .max(ry0 as f32) as i64,
+                ((p.clip_rect.max.x * pixels_per_point).round() as i64).min(rx1 as i64),
+                ((p.clip_rect.max.y * pixels_per_point).round() as i64).min(ry1 as i64),
             ];
             if clip[0] >= clip[2] || clip[1] >= clip[3] {
                 continue;
@@ -251,15 +310,16 @@ fn draw_triangle(
     }
 }
 
-/// Runs egui for one frame of `osk` and draws it into `target`, whose size
-/// is the keyboard's size times `pixels_per_point`.
+/// Runs egui for one frame of `osk` and draws only the changed region into
+/// `target`, whose size is the keyboard's size times `pixels_per_point`.
+/// Returns `None` when nothing visually changed since the previous frame.
 pub fn render_osk(
     ctx: &egui::Context,
     renderer: &mut SoftRenderer,
     osk: &mut crate::Osk,
     target: &mut Target<'_>,
     pixels_per_point: f32,
-) {
+) -> Option<Damage> {
     let size = egui::vec2(target.width as f32, target.height as f32) / pixels_per_point;
     let mut raw = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)),
@@ -269,17 +329,198 @@ pub fn render_osk(
         .entry(egui::ViewportId::ROOT)
         .or_default()
         .native_pixels_per_point = Some(pixels_per_point);
-    let full = ctx.run_ui(raw, |ui| {
+    let mut full = ctx.run_ui(raw, |ui| {
         let painter = ui.ctx().layer_painter(egui::LayerId::background());
         osk.paint(&painter, Pos2::ZERO, size.x);
     });
     renderer.update_textures(&full.textures_delta);
-    let primitives = ctx.tessellate(full.shapes, full.pixels_per_point);
-    renderer.render(
-        target,
-        &primitives,
-        full.pixels_per_point,
-        osk.theme.background,
-    );
+
+    let clear = osk.theme.background;
+    let ppp = full.pixels_per_point;
+    let full_rect = [0, 0, target.width as i64, target.height as i64];
+    let texture_replaced = full
+        .textures_delta
+        .set
+        .values()
+        .flatten()
+        .any(|d| d.pos.is_none());
+    let need_full = renderer.prev_shapes.is_empty()
+        || texture_replaced
+        || renderer.prev_size != (target.width, target.height)
+        || renderer.prev_ppp_bits != ppp.to_bits()
+        || renderer.prev_clear != clear;
+
+    let dirty = if need_full {
+        Some(full_rect)
+    } else {
+        diff_shapes(
+            &renderer.prev_shapes,
+            &full.shapes,
+            ppp,
+            target.width as i64,
+            target.height as i64,
+        )
+    };
+
+    let Some(region) = dirty else {
+        renderer.free_textures(&full.textures_delta);
+        full.textures_delta.clear();
+        return None;
+    };
+
+    renderer.prev_shapes = full.shapes.clone();
+    renderer.prev_size = (target.width, target.height);
+    renderer.prev_ppp_bits = ppp.to_bits();
+    renderer.prev_clear = clear;
+
+    let primitives = ctx.tessellate(full.shapes, ppp);
+    renderer.render_region(target, &primitives, ppp, clear, region);
     renderer.free_textures(&full.textures_delta);
+    full.textures_delta.clear();
+
+    Some(Damage {
+        x: region[0] as i32,
+        y: region[1] as i32,
+        width: (region[2] - region[0]) as i32,
+        height: (region[3] - region[1]) as i32,
+    })
+}
+
+/// Computes the physical-pixel bounding box of all shapes that changed between
+/// `prev` and `curr`, tolerating small insertions/deletions (e.g. a pressed
+/// key dropping its shadow or adding a key preview popup).
+fn diff_shapes(
+    prev: &[ClippedShape],
+    curr: &[ClippedShape],
+    ppp: f32,
+    width: i64,
+    height: i64,
+) -> Option<[i64; 4]> {
+    const WINDOW: usize = 8;
+    let mut dirty: Option<[i64; 4]> = None;
+    let mut union = |s: &ClippedShape| {
+        let r = s.shape.visual_bounding_rect().intersect(s.clip_rect);
+        if !r.is_positive() {
+            return;
+        }
+        // Expand by 2 dp for anti-aliased edges and stroke rounding.
+        let pad = 2.0;
+        let x0 = ((r.min.x - pad) * ppp).floor().max(0.0) as i64;
+        let y0 = ((r.min.y - pad) * ppp).floor().max(0.0) as i64;
+        let x1 = (((r.max.x + pad) * ppp).ceil() as i64).min(width);
+        let y1 = (((r.max.y + pad) * ppp).ceil() as i64).min(height);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        dirty = Some(match dirty {
+            None => [x0, y0, x1, y1],
+            Some([ax0, ay0, ax1, ay1]) => [ax0.min(x0), ay0.min(y0), ax1.max(x1), ay1.max(y1)],
+        });
+    };
+
+    let (mut i, mut j) = (0, 0);
+    while i < prev.len() && j < curr.len() {
+        if prev[i] == curr[j] {
+            i += 1;
+            j += 1;
+            continue;
+        }
+        // Look ahead in a small window to resynchronize after insertions/deletions.
+        let mut matched = false;
+        'search: for dist in 1..=WINDOW {
+            if j + dist < curr.len() && prev[i] == curr[j + dist] {
+                for s in &curr[j..j + dist] {
+                    union(s);
+                }
+                j += dist;
+                matched = true;
+                break 'search;
+            }
+            if i + dist < prev.len() && prev[i + dist] == curr[j] {
+                for s in &prev[i..i + dist] {
+                    union(s);
+                }
+                i += dist;
+                matched = true;
+                break 'search;
+            }
+        }
+        if !matched {
+            union(&prev[i]);
+            union(&curr[j]);
+            i += 1;
+            j += 1;
+        }
+    }
+    for s in &prev[i..] {
+        union(s);
+    }
+    for s in &curr[j..] {
+        union(s);
+    }
+    dirty
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Osk, Theme};
+    use sweet_keyboard_layout::Keyboard;
+
+    #[test]
+    fn dirty_rect_matches_full_render_byte_for_byte() {
+        let ctx = egui::Context::default();
+        let mut osk = Osk::new(Keyboard::default(), Theme::sweet(false));
+        let ppp = 1.5_f32;
+        let w = (400.0 * ppp).round() as usize;
+        let h = (osk.preferred_height() * ppp).round() as usize;
+
+        let mut renderer = SoftRenderer::default();
+        let mut pixels = vec![0u32; w * h];
+        let mut target = Target {
+            pixels: &mut pixels,
+            width: w,
+            height: h,
+        };
+
+        // 1. First frame is a full render.
+        let d1 = render_osk(&ctx, &mut renderer, &mut osk, &mut target, ppp).unwrap();
+        assert_eq!(
+            d1,
+            Damage {
+                x: 0,
+                y: 0,
+                width: w as i32,
+                height: h as i32
+            }
+        );
+
+        // 2. Second identical frame reports no damage.
+        assert_eq!(
+            render_osk(&ctx, &mut renderer, &mut osk, &mut target, ppp),
+            None
+        );
+
+        // 3. Pressing a key damages only a small region and matches a fresh full render.
+        let _ = osk.pointer_down(0, egui::pos2(200.0, 140.0), 100);
+        let d3 = render_osk(&ctx, &mut renderer, &mut osk, &mut target, ppp).unwrap();
+        assert!(d3.width < w as i32 && d3.height < h as i32, "damage={d3:?}");
+
+        let fresh_ctx = egui::Context::default();
+        let mut fresh_renderer = SoftRenderer::default();
+        let mut expected = vec![0u32; w * h];
+        let mut expected_target = Target {
+            pixels: &mut expected,
+            width: w,
+            height: h,
+        };
+        render_osk(
+            &fresh_ctx,
+            &mut fresh_renderer,
+            &mut osk,
+            &mut expected_target,
+            ppp,
+        );
+        assert_eq!(pixels, expected);
+    }
 }

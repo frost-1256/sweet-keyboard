@@ -177,7 +177,7 @@ eframe（winit）は layer-shell に対応していないので、**Wayland は�
 **描画は GPU を使わず CPU で行う（決定、2026-12-03）。** egui が出した三角形メッシュを、自前のソフトウェアレンダラ（`crates/view/src/soft.rs`）で 32bit ARGB のバッファに描き、`wl_shm` で渡す。
 
 - 理由: EGL/GL のコンテキストが要らないので、依存もメモリも軽くなる。WSLg や GPU の無い環境でも同じように動く。キーボードは入力があったときだけ描き直し、図形もほぼ角丸の矩形と文字なので、CPU で十分に間に合う。
-- 計測: Windows の release ビルドで、824x568 px（2 倍スケール）の 1 フレームが約 9.5 ms（egui の処理とメッシュ化を含む）。押したキーのまわりだけを描き直す最適化は、まだしていない。
+- 計測: Windows の release ビルドで、824x568 px（2 倍スケール）の 1 フレームが約 9.5 ms（egui の処理とメッシュ化を含む）。`SoftRenderer` は前フレームの shape 差分から変更領域（dirty rect）だけを再描画し、Wayland の `damage_buffer` にもその範囲だけを渡す（変化が無ければ描画・コミット自体を省略）。
 
 | 役割 | crate |
 |---|---|
@@ -187,7 +187,7 @@ eframe（winit）は layer-shell に対応していないので、**Wayland は�
 | 設定 | `serde` + `toml`（`~/.config/sweet-keyboard/config.toml`、`data/config.example.toml`）。CLI 引数で上書き可能 |
 
 - Wayland 側の統合は、SCTK のポインタ/タッチのイベントを `Osk` に直接渡す。egui の `RawInput` は経由しない。
-- 画面スケールは、整数の `wl_surface` スケールを `pixels_per_point` に反映する。fractional-scale は未対応。
+- 画面スケールは、`wp_fractional_scale_manager_v1` と `wp_viewporter` による小数スケールに対応（非対応のコンポジタでは整数 `wl_surface` スケールにフォールバック）。
 
 ### クレート構成（workspace）
 

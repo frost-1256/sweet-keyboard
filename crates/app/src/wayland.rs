@@ -22,7 +22,7 @@ use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
 use smithay_client_toolkit::reexports::client::protocol::{
     wl_output, wl_pointer, wl_seat, wl_shm, wl_surface, wl_touch,
 };
-use smithay_client_toolkit::reexports::client::{Connection, QueueHandle};
+use smithay_client_toolkit::reexports::client::{Connection, Dispatch, QueueHandle};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
 use smithay_client_toolkit::seat::touch::TouchHandler;
@@ -43,6 +43,12 @@ use sweet_keyboard_fcitx::{Client, Command, Learned, Notification};
 use sweet_keyboard_layout::{Keyboard, Output};
 use sweet_keyboard_view::soft::{SoftRenderer, Target, render_osk};
 use sweet_keyboard_view::{Candidates, Event, Osk, Theme, fonts};
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::{
+    self, WpFractionalScaleV1,
+};
+use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
+use wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1;
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1;
 
@@ -65,6 +71,8 @@ struct App {
     compositor: CompositorState,
     layer_shell: LayerShell,
     shm: Shm,
+    fractional_scale_manager: Option<WpFractionalScaleManagerV1>,
+    viewporter: Option<WpViewporter>,
     /// For shortcuts (keys with Ctrl, Alt, Super), which Fcitx5 would strip.
     vk_manager: Option<ZwpVirtualKeyboardManagerV1>,
     vk: Option<VirtualKeyboard>,
@@ -80,11 +88,16 @@ struct App {
     qh: QueueHandle<App>,
     pool: Option<SlotPool>,
     layer: Option<LayerSurface>,
+    fractional_scale: Option<WpFractionalScaleV1>,
+    viewport: Option<WpViewport>,
     configured: bool,
     /// Surface size in logical pixels (dp).
     width: u32,
     height: u32,
+    /// Integer `wl_surface` scale fallback.
     scale: i32,
+    /// Preferred fractional scale in 1/120th units (e.g. 180 = 1.5x).
+    scale_120: Option<u32>,
     pointer: Option<wl_pointer::WlPointer>,
     pointer_down: bool,
     touch: Option<wl_touch::WlTouch>,
@@ -159,6 +172,8 @@ pub fn run(options: Settings) -> Result<(), Box<dyn Error>> {
             format!("the compositor has no wlr-layer-shell ({e}); sweet-keyboard needs a Wayland compositor with it (KDE Plasma, sway, Hyprland, ...)")
         })?,
         shm: Shm::bind(&globals, &qh)?,
+        fractional_scale_manager: globals.bind(&qh, 1..=1, ()).ok(),
+        viewporter: globals.bind(&qh, 1..=1, ()).ok(),
         vk_manager,
         vk: None,
         uinput,
@@ -167,10 +182,13 @@ pub fn run(options: Settings) -> Result<(), Box<dyn Error>> {
         qh: qh.clone(),
         pool: None,
         layer: None,
+        fractional_scale: None,
+        viewport: None,
         configured: false,
         width: 0,
         height: 0,
         scale: 1,
+        scale_120: None,
         pointer: None,
         pointer_down: false,
         touch: None,
@@ -216,6 +234,14 @@ impl App {
             return;
         }
         let surface = self.compositor.create_surface(&self.qh);
+        self.scale_120 = None;
+        if let (Some(fs_mgr), Some(vp_mgr)) = (
+            self.fractional_scale_manager.as_ref(),
+            self.viewporter.as_ref(),
+        ) {
+            self.fractional_scale = Some(fs_mgr.get_fractional_scale(&surface, &self.qh, ()));
+            self.viewport = Some(vp_mgr.get_viewport(&surface, &self.qh, ()));
+        }
         let layer = self.layer_shell.create_layer_surface(
             &self.qh,
             surface,
@@ -234,8 +260,16 @@ impl App {
     }
 
     fn hide(&mut self) {
+        if let Some(fs) = self.fractional_scale.take() {
+            fs.destroy();
+        }
+        if let Some(vp) = self.viewport.take() {
+            vp.destroy();
+        }
+        self.scale_120 = None;
         self.layer = None;
         self.configured = false;
+        self.renderer.invalidate();
         self.osk.keyboard.pointer_cancel();
     }
 
@@ -421,24 +455,37 @@ impl App {
             return; // Draw on the configure that follows.
         }
         self.dirty = false;
-        let scale = self.scale.max(1);
-        let (w, h) = (
-            (self.width as i32 * scale) as usize,
-            (self.height as i32 * scale) as usize,
-        );
+        let (w, h, ppp, use_viewport) = match (self.viewport.as_ref(), self.scale_120) {
+            (Some(_), Some(s120)) if s120 > 0 => {
+                let w = ((self.width as u64 * s120 as u64 + 60) / 120).max(1) as usize;
+                let h = ((self.height as u64 * s120 as u64 + 60) / 120).max(1) as usize;
+                (w, h, s120 as f32 / 120.0, true)
+            }
+            _ => {
+                let scale = self.scale.max(1);
+                (
+                    (self.width as i32 * scale) as usize,
+                    (self.height as i32 * scale) as usize,
+                    scale as f32,
+                    false,
+                )
+            }
+        };
         self.pixels.resize(w * h, 0);
         let mut target = Target {
             pixels: &mut self.pixels,
             width: w,
             height: h,
         };
-        render_osk(
+        let Some(damage) = render_osk(
             &self.ctx,
             &mut self.renderer,
             &mut self.osk,
             &mut target,
-            scale as f32,
-        );
+            ppp,
+        ) else {
+            return;
+        };
 
         let pool = match self.pool.as_mut() {
             Some(p) => p,
@@ -466,8 +513,15 @@ impl App {
             dst.copy_from_slice(&px.to_le_bytes());
         }
         let surface = layer.wl_surface();
-        surface.set_buffer_scale(scale);
-        surface.damage_buffer(0, 0, w as i32, h as i32);
+        if use_viewport {
+            surface.set_buffer_scale(1);
+            if let Some(vp) = self.viewport.as_ref() {
+                vp.set_destination(self.width as i32, self.height as i32);
+            }
+        } else {
+            surface.set_buffer_scale(self.scale.max(1));
+        }
+        surface.damage_buffer(damage.x, damage.y, damage.width, damage.height);
         if let Err(e) = buffer.attach_to(surface) {
             eprintln!("sweet-keyboard: cannot attach the buffer: {e}");
             return;
@@ -534,8 +588,7 @@ impl OutputHandler for App {
 
 impl LayerShellHandler for App {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
-        self.layer = None;
-        self.configured = false;
+        self.hide();
     }
 
     fn configure(
@@ -718,6 +771,25 @@ impl ProvidesRegistryState for App {
     registry_handlers![OutputState, SeatState];
 }
 
+impl Dispatch<WpFractionalScaleV1, ()> for App {
+    fn event(
+        state: &mut Self,
+        _: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event
+            && state.scale_120 != Some(scale)
+        {
+            debug!("fractional scale {scale}/120");
+            state.scale_120 = Some(scale);
+            state.dirty = true;
+        }
+    }
+}
+
 delegate_compositor!(App);
 delegate_output!(App);
 delegate_shm!(App);
@@ -726,5 +798,8 @@ delegate_pointer!(App);
 delegate_touch!(App);
 delegate_layer!(App);
 delegate_registry!(App);
+delegate_noop!(App: WpFractionalScaleManagerV1);
+delegate_noop!(App: WpViewporter);
+delegate_noop!(App: WpViewport);
 delegate_noop!(App: ZwpVirtualKeyboardManagerV1);
 delegate_noop!(App: ZwpVirtualKeyboardV1);
