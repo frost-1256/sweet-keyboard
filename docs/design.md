@@ -77,8 +77,11 @@ Fcitx5 側の `virtualkeyboard` UI アドオン（`UIType=OnScreenKeyboard`, `On
 - そこで OSK は、Ctrl・Alt・Super つきのキーと、Shift つきの文字以外のキー（Shift+Tab、Shift+矢印）を、**自分の仮想キーボード（`zwp_virtual_keyboard_v1`）で直接送る**（`crates/app/src/vkbd.rs`）。キーマップは US 配列で、`include` 指定の文字列をコンポジタの xkbcommon に組み立ててもらう。
   - sway では、このキーも Fcitx5 のキーボード横取り（grab）を通る。Fcitx5 は物理キーとして扱うので修飾キーごとアプリに届くが、PhysicalKeyboard モードに切り替わり、OSK に `HideVirtualKeyboard` を送ってくる。OSK は、直接送ってから 0.5 秒以内の Hide を無視し、`ShowVirtualKeyboard` を呼んで OSK モードに戻す。
   - 確認（2026-12-03、headless sway + fcitx5 5.1.7 + foot）: Ctrl+A、x、Tab、Shift+← が `^A x \t ESC[1;2D` として届いた（`E2E_SCENARIO=pc`）。
-  - 未確認: KDE Plasma（KWin の virtual-keyboard 対応と grab の扱い）、Hyprland。仮想キーボードが無いコンポジタでは Fcitx5 経由に戻る（修飾キーは落ちる）。
-- 根本的には Fcitx5 側で、転送するキーの修飾状態も仮想キーボードで送るように直すのがよい（upstream への提案候補）。
+  - 確認（2026-12-03、Fedora 45 KDE Plasma / KWin 6.8.3 + fcitx5 5.1.23 + Konsole）:
+    - layer-shell 表示（Plasma パネルのすぐ上に配置）、フォーカス非奪取、`sweet-keyboard toggle`、Sweet IME での日本語入力・変換候補選択（「かんじ」→「感じ」）、`config.toml`（Dracula テーマ・PC 配列起動）はすべて正常に動作。
+    - 一方、**KWin 6.8.3 は一般クライアントに `zwp_virtual_keyboard_manager_v1` を公開しない**（特権 IM プロセスの `fcitx5-wayland-launcher` 専用）。そのため OSK は Fcitx5 経由にフォールバックし、通常キー（Tab / 矢印 / 英字）は届くが、Ctrl+A や Shift+← の修飾状態は Fcitx5 5.1.23 の転送時に落ちる（`a` や通常の `←` になる）。
+  - 未確認: Hyprland。
+- 根本的には Fcitx5 側で、転送するキーの修飾状態も仮想キーボードで送るように直すのがよい（KDE Plasma Wayland でショートカットを通すにはこの修正が必須）。
 
 ## 3. エンジン別の入力方法
 

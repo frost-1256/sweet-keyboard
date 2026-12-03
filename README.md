@@ -18,7 +18,10 @@ Linux（Wayland）+ Fcitx5 向けの軽量なオンスクリーンキーボー�
   - X11（対応予定なし）
   - GNOME（Mutter が `wlr-layer-shell` 非対応のため現時点では対象外）
 
-> 現在の結合テストは headless の sway + Fcitx5 5.1.7（Sweet IME / fcitx5-mozc 2.28）で検証しています。KDE Plasma / Hyprland での実機挙動（特に仮想キーボード経由のショートカット送信）は今後の確認対象です。
+> **動作確認済み環境**:
+> - **Fedora 45 / KDE Plasma (KWin 6.8.3) + Fcitx5 5.1.23 + Sweet IME**: layer-shell 表示、フォーカス非奪取、`toggle`、日本語入力・候補選択、PC 配列、`config.toml` の動作を確認済み。なお KWin は一般クライアントへ `zwp_virtual_keyboard_v1` を公開しないため、PC 配列の修飾キー付きショートカット（Ctrl+A、Shift+← など）は Fcitx5 経由へフォールバックし修飾状態が落ちます（通常キー・Tab・矢印は動作）。
+> - **headless sway + Fcitx5 5.1.7（Sweet IME / fcitx5-mozc 2.28）**: 日本語入力・候補選択・ページ送り・`zwp_virtual_keyboard_v1` 経由のショートカット送信すべて確認済み。
+> - Hyprland は未確認です。
 
 ## ビルドとインストール
 
