@@ -36,3 +36,9 @@ punctuation_width = 1.0
 # 日本語フォントファイルのパス（~ はホームディレクトリに展開されます）
 # 省略時は Noto Sans CJK などを自動検索します。
 # font = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+
+# 設定アプリ起動時に GitHub Releases でアップデートを自動確認するか (true / false)
+update_check = true
+
+# アップデートのチャンネル: "stable"（正式版）| "beta"（ベータ版）| "alpha"（アルファ版）
+update_channel = "stable"

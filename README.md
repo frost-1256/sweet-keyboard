@@ -23,7 +23,33 @@ Linux（Wayland）+ Fcitx5 向けの軽量なオンスクリーンキーボー�
 > - **headless sway + Fcitx5 5.1.7（Sweet IME / fcitx5-mozc 2.28）**: 日本語入力・候補選択・ページ送り・`zwp_virtual_keyboard_v1` 経由のショートカット送信すべて確認済み。
 > - Hyprland は未確認です。
 
-## ビルドとインストール
+## インストール
+
+### リリースアーカイブ（推奨・アプリ内アップデート対応）
+
+[GitHub Releases](https://github.com/frost-1256/sweet-keyboard/releases/latest) から `SweetKeyboard-Linux-<arch>.tar.gz`（`x86_64` または `aarch64`）をダウンロードし、同梱の `install.sh` を実行します。
+
+```sh
+tar -xzf SweetKeyboard-Linux-x86_64.tar.gz
+cd sweet-keyboard-linux-x86_64
+./install.sh              # ユーザー導入（~/.local）
+# またはシステム全体へ導入（udev ルールも自動配置）:
+# sudo ./install.sh
+```
+
+アンインストールは `./install.sh --uninstall`（または `sudo ./install.sh --uninstall`）を実行してください。`install.sh` で導入した場合は、設定アプリ（`sweet-keyboard-settings`）の「情報」ページからワンクリックで最新バージョンへ更新できます。
+
+### Nix Flake
+
+```sh
+nix run github:frost-1256/sweet-keyboard
+# またはプロファイルへ導入
+nix profile install github:frost-1256/sweet-keyboard
+```
+
+`overlays.default` および開発用 `devShells.default` も提供しています。
+
+### ソースからビルド
 
 Rust ツールチェイン（edition 2024 対応）が必要です。
 
@@ -116,6 +142,8 @@ install -Dm644 data/config.example.toml ~/.config/sweet-keyboard/config.toml
 | `number_row` | 真偽値 | `false` | スマホ配列で数字段を常時表示する（`false` なら上段長押し） |
 | `punctuation_width` | 数値 | `1.0` | スマホ配列の句読点キー幅倍率（`0.5`〜`2.0`） |
 | `font` | パス文字列 | 自動検索 | 日本語フォントファイルのパス（先頭の `~/` 展開に対応） |
+| `update_check` | 真偽値 | `true` | 設定アプリ起動時に GitHub Releases でアップデートを自動確認する |
+| `update_channel` | `"stable"` \| `"beta"` \| `"alpha"` | `"stable"` | アップデート確認の対象チャンネル |
 
 ### テーマ一覧
 

@@ -8,6 +8,8 @@
 
 mod theme_page;
 mod ui_kit;
+mod update;
+mod update_ui;
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -160,6 +162,7 @@ struct SettingsApp {
     detected_font: Option<PathBuf>,
     sweet_ime_theme_id: Option<String>,
     save_status: SaveStatus,
+    updater: update::Updater,
     osk: Osk,
     start: Instant,
 }
@@ -197,6 +200,11 @@ impl SettingsApp {
         let mut osk = Osk::new(kb, theme);
         osk.set_candidates(sample_candidates());
 
+        let mut updater = update::Updater::new(settings.update_channel);
+        if settings.update_check && args.screenshot.is_none() {
+            updater.check(ctx);
+        }
+
         Self {
             page: args.page,
             config_path,
@@ -205,6 +213,7 @@ impl SettingsApp {
             detected_font,
             sweet_ime_theme_id,
             save_status: SaveStatus::Clean,
+            updater,
             osk,
             start: Instant::now(),
         }
@@ -287,20 +296,11 @@ impl SettingsApp {
                 "起動時の配列",
                 "キーボードを開いたときの初期配列を選びます（ツールバーからいつでも切替可能）",
                 |ui| {
-                    if ui_kit::chip_button(ui, "PC 配列", self.settings.layout == LayoutMode::Pc)
-                        .clicked()
-                    {
-                        self.settings.layout = LayoutMode::Pc;
-                        changed = true;
-                    }
-                    if ui_kit::chip_button(
-                        ui,
-                        "スマホ配列",
-                        self.settings.layout == LayoutMode::Phone,
-                    )
-                    .clicked()
-                    {
-                        self.settings.layout = LayoutMode::Phone;
+                    let options = [
+                        (LayoutMode::Phone, "スマホ配列"),
+                        (LayoutMode::Pc, "PC 配列"),
+                    ];
+                    if ui_kit::segmented(ui, &mut self.settings.layout, &options).changed() {
                         changed = true;
                     }
                 },
@@ -596,12 +596,23 @@ impl SettingsApp {
             });
         });
 
+        ui.add_space(M);
+        if update_ui::section(
+            ui,
+            &mut self.updater,
+            &mut self.settings.update_check,
+            &mut self.settings.update_channel,
+        ) {
+            changed = true;
+        }
+
         changed
     }
 }
 
 impl SettingsApp {
     fn draw_ui(&mut self, ui: &mut egui::Ui) {
+        self.updater.poll();
         let ctx = ui.ctx().clone();
         let active = self.active_theme(&ctx);
         let appearance = ui_kit::apply_theme(&ctx, &active);
@@ -714,6 +725,7 @@ impl SettingsApp {
                     .show(ui, |ui| {
                         let max_w = ui.available_width().min(720.0);
                         ui.set_max_width(max_w);
+                        update_ui::banner(ui, &mut self.updater);
                         changed = match self.page {
                             Page::Layout => self.show_layout_page(ui),
                             Page::Theme => theme_page::show(
