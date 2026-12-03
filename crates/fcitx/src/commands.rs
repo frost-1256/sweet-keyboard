@@ -116,13 +116,13 @@ impl<C: Calls> Runner<C> {
             }
             Command::ToggleMode => {
                 let mut done = false;
-                if self.sweet && self.sweet_mode {
-                    if let Ok(japanese) = self.calls.sweet_get_mode() {
-                        if self.calls.sweet_set_mode(!japanese).unwrap_or(false) {
-                            learned.push(Learned::SweetMode(!japanese));
-                            done = true;
-                        }
-                    }
+                if self.sweet
+                    && self.sweet_mode
+                    && let Ok(japanese) = self.calls.sweet_get_mode()
+                    && self.calls.sweet_set_mode(!japanese).unwrap_or(false)
+                {
+                    learned.push(Learned::SweetMode(!japanese));
+                    done = true;
                 }
                 if !done {
                     check(self.key(keysym::ZENKAKU_HANKAKU, 0));
