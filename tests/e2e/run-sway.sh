@@ -13,7 +13,8 @@
 #   SWEET_IME_DICT to its system.dict.
 # - mozc: needs fcitx5-mozc installed.
 # E2E_SCENARIO picks the taps: kanji (default; かんじ → 感じ) or pc (the
-# PC layout: Ctrl+A, x and Tab, which cat writes as ^A x and a tab).
+# PC layout: Ctrl+A, x, Tab and Shift+Left, which cat writes as ^A, x,
+# a tab and ESC [1;2D).
 # E2E_EXPECT is the text foot must receive (default per scenario).
 # Build first:
 #   cargo build --release -p sweet-keyboard --bin sweet-keyboard --example vtap
@@ -24,7 +25,7 @@ out=$(readlink -f "${1:?usage: run-sway.sh OUT_DIR}")
 im=${E2E_IM:-sweetime}
 scenario=${E2E_SCENARIO:-kanji}
 if [ "$scenario" = pc ]; then
-    expect=${E2E_EXPECT:-$(printf '\001x\t')}
+    expect=${E2E_EXPECT:-$(printf '\001x\t\033[1;2D')}
 else
     expect=${E2E_EXPECT:-感じ}
 fi
@@ -98,14 +99,15 @@ kanji)
         947,735 947,735 sleep:500 run:grim\ $out/6-done.png'
     ;;
 pc)
-    # The layout switch in the toolbar (x=66) opens the PC layout: 342 dp
-    # tall, bar at y=426, rows from y=474, keys 1024/14.5 dp wide. Then
-    # Ctrl a (^A), x, Tab and Enter.
+    # The layout switch in the toolbar (x=66) opens the PC layout: 299 dp
+    # tall, bar at y=469, five 49.3 dp rows from y=517, keys 1024/15 dp
+    # wide. Then Ctrl a (^A), x, Tab, Shift ← (ESC [1;2D) and Enter.
     steps='run:grim\ $out/1-start.png
         66,506 sleep:500 run:grim\ $out/2-pc.png
-        62,619 sleep:300 run:grim\ $out/3-ctrl.png
-        159,619 282,677 53,561
-        962,619 sleep:500 run:grim\ $out/4-done.png'
+        43,739 sleep:300 run:grim\ $out/3-ctrl.png
+        154,640 239,690 51,591
+        68,690 853,739
+        947,640 sleep:500 run:grim\ $out/4-done.png'
     ;;
 *)
     echo "unknown E2E_SCENARIO $scenario" >&2
@@ -134,7 +136,7 @@ dbus-run-session -- sh -c '
 ' sh "$out" "$tmp" "$bin" "$steps"
 
 echo "typed: $(cat "$out/typed.txt" 2>/dev/null | head -1)"
-if grep -q "$expect" "$out/typed.txt" 2>/dev/null; then
+if grep -qF "$expect" "$out/typed.txt" 2>/dev/null; then
     echo PASSED
 else
     echo "FAILED; logs in $out"

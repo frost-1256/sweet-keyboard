@@ -2388,6 +2388,7 @@ dependencies = [
  "sweet-keyboard-layout",
  "sweet-keyboard-view",
  "wayland-client",
+ "wayland-protocols-misc",
  "wayland-protocols-wlr",
 ]
 

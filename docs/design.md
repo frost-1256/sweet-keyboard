@@ -69,6 +69,16 @@ Fcitx5 側の `virtualkeyboard` UI アドオン（`UIType=OnScreenKeyboard`, `On
 - 自動表示/非表示は Fcitx5 の `virtualKeyboardAutoShow` / `AutoHide` 設定に従う。
 - **OnScreenKeyboard モードの間、Fcitx5 は PhysicalKeyboard 型の UI（classicui や Sweet UI の候補ウィンドウ）を使わない。** そのため、OSK の候補バーが唯一の候補表示になる。
 - `UpdatePreeditArea` に来るのは `inputPanel.preedit()`（サーバー側）だけ。Sweet IME も Mozc も、クライアントが preedit に対応していれば `setClientPreedit` を使うので、通常は空になる。OSK は「変換中かどうか」を候補の有無やキーの履歴から判断する必要がある（Space/Enter のラベル切り替えに使う）。
+- 自動表示は、DBus フロントエンド経由のクライアントが表示を求めたときだけ働く。Wayland の text-input のアプリでは、`sweet-keyboard --show` または `sweet-keyboard toggle`（`ShowVirtualKeyboard` / `ToggleVirtualKeyboard`）で OSK モードに入る。
+
+### ショートカット（Ctrl / Alt / Super つきのキー）
+
+- **Fcitx5 の Wayland フロントエンド（input-method-v2）は、エンジンが使わなかったキーを修飾キーなしでアプリへ転送する。** 転送は Fcitx5 自身の仮想キーボードで「キーの番号」だけを送り、修飾キーの状態は物理キーボードのものを写すだけだから。`ProcessKeyEvent` で Ctrl+A を送っても、text-input のアプリには「a」が届く（fcitx5 5.1.7 で確認。最新のソースでも同じ作り）。
+- そこで OSK は、Ctrl・Alt・Super つきのキーと、Shift つきの文字以外のキー（Shift+Tab、Shift+矢印）を、**自分の仮想キーボード（`zwp_virtual_keyboard_v1`）で直接送る**（`crates/app/src/vkbd.rs`）。キーマップは US 配列で、`include` 指定の文字列をコンポジタの xkbcommon に組み立ててもらう。
+  - sway では、このキーも Fcitx5 のキーボード横取り（grab）を通る。Fcitx5 は物理キーとして扱うので修飾キーごとアプリに届くが、PhysicalKeyboard モードに切り替わり、OSK に `HideVirtualKeyboard` を送ってくる。OSK は、直接送ってから 0.5 秒以内の Hide を無視し、`ShowVirtualKeyboard` を呼んで OSK モードに戻す。
+  - 確認（2026-12-03、headless sway + fcitx5 5.1.7 + foot）: Ctrl+A、x、Tab、Shift+← が `^A x \t ESC[1;2D` として届いた（`E2E_SCENARIO=pc`）。
+  - 未確認: KDE Plasma（KWin の virtual-keyboard 対応と grab の扱い）、Hyprland。仮想キーボードが無いコンポジタでは Fcitx5 経由に戻る（修飾キーは落ちる）。
+- 根本的には Fcitx5 側で、転送するキーの修飾状態も仮想キーボードで送るように直すのがよい（upstream への提案候補）。
 
 ## 3. エンジン別の入力方法
 

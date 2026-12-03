@@ -6,6 +6,8 @@
 //! ```
 
 #[cfg(target_os = "linux")]
+mod vkbd;
+#[cfg(target_os = "linux")]
 mod wayland;
 
 #[cfg(target_os = "linux")]

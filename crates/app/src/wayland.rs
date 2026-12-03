@@ -7,11 +7,13 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+use crate::vkbd::{self, VirtualKeyboard};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::calloop::EventLoop;
 use smithay_client_toolkit::reexports::calloop::ping::make_ping;
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
+use smithay_client_toolkit::reexports::client::delegate_noop;
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
 use smithay_client_toolkit::reexports::client::protocol::{
     wl_output, wl_pointer, wl_seat, wl_shm, wl_surface, wl_touch,
@@ -34,9 +36,11 @@ use smithay_client_toolkit::{
 };
 use sweet_keyboard_fcitx::guess::Guess;
 use sweet_keyboard_fcitx::{Client, Command, Learned, Notification};
-use sweet_keyboard_layout::{Keyboard, Output, keysym};
+use sweet_keyboard_layout::{Keyboard, Output};
 use sweet_keyboard_view::soft::{SoftRenderer, Target, render_osk};
 use sweet_keyboard_view::{Candidates, Event, Osk, Theme, fonts};
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1;
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1;
 
 #[derive(Default)]
 pub struct Options {
@@ -65,6 +69,12 @@ struct App {
     compositor: CompositorState,
     layer_shell: LayerShell,
     shm: Shm,
+    /// For shortcuts (keys with Ctrl, Alt, Super), which Fcitx5 would strip.
+    vk_manager: Option<ZwpVirtualKeyboardManagerV1>,
+    vk: Option<VirtualKeyboard>,
+    /// Until this time (ms) a Hide from Fcitx5 follows our own shortcut
+    /// key, which it took for a physical key press: stay shown.
+    direct_until: u64,
     qh: QueueHandle<App>,
     pool: Option<SlotPool>,
     layer: Option<LayerSurface>,
@@ -127,6 +137,9 @@ pub fn run(options: Options) -> Result<(), Box<dyn Error>> {
             format!("the compositor has no wlr-layer-shell ({e}); sweet-keyboard needs a Wayland compositor with it (KDE Plasma, sway, Hyprland, ...)")
         })?,
         shm: Shm::bind(&globals, &qh)?,
+        vk_manager: globals.bind(&qh, 1..=1, ()).ok(),
+        vk: None,
+        direct_until: 0,
         qh: qh.clone(),
         pool: None,
         layer: None,
@@ -207,6 +220,10 @@ impl App {
             debug!("notification {n:?}");
             match n {
                 Notification::Show => self.show(),
+                Notification::Hide if self.now() < self.direct_until => {
+                    debug!("keeping the keyboard after a shortcut");
+                    self.client.send(Command::Show);
+                }
                 Notification::Hide => self.hide(),
                 Notification::Candidates {
                     items,
@@ -275,15 +292,39 @@ impl App {
         }
     }
 
+    /// Sends a shortcut through the virtual keyboard. False when the
+    /// compositor has none (then Fcitx5 sends it, without its modifiers).
+    fn send_direct(&mut self, keysym: u32, state: u32) -> bool {
+        if self.vk.is_none()
+            && let (Some(manager), Some(seat)) =
+                (self.vk_manager.as_ref(), self.seats.seats().next())
+        {
+            match VirtualKeyboard::new(manager, &seat, &self.qh) {
+                Ok(vk) => self.vk = Some(vk),
+                Err(e) => eprintln!("sweet-keyboard: cannot set up the virtual keyboard: {e}"),
+            }
+        }
+        let sent = self.vk.as_ref().is_some_and(|vk| vk.send(keysym, state));
+        if sent {
+            self.direct_until = self.now() + 500;
+        }
+        debug!("direct key {keysym:#x} state {state:#x}: {sent}");
+        sent
+    }
+
     fn handle(&mut self, events: Vec<Event>) {
         for e in events {
             debug!("event {e:?}");
             self.dirty = true;
             let cmd = match e {
                 Event::Output(Output::Key { keysym, state }) => {
-                    // Shortcuts (Ctrl+C, Alt+Tab) do not type into the reading.
-                    let shortcut = keysym::CONTROL_MASK | keysym::MOD1_MASK | keysym::MOD4_MASK;
-                    if state & shortcut == 0 {
+                    // Shortcuts (Ctrl+C, Alt+Tab, Shift+arrows) go to the
+                    // app directly; they do not type into the reading.
+                    if vkbd::is_shortcut(keysym, state) {
+                        if self.send_direct(keysym, state) {
+                            continue;
+                        }
+                    } else {
                         self.guess.key(keysym);
                     }
                     Command::Key { keysym, state }
@@ -647,3 +688,5 @@ delegate_pointer!(App);
 delegate_touch!(App);
 delegate_layer!(App);
 delegate_registry!(App);
+delegate_noop!(App: ZwpVirtualKeyboardManagerV1);
+delegate_noop!(App: ZwpVirtualKeyboardV1);
