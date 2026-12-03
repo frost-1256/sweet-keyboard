@@ -679,7 +679,7 @@ impl SettingsApp {
                         if ui
                             .add_sized(
                                 [ui.available_width(), 32.0],
-                                ui_kit::accent_button(ui, "キーボードを表示 / 隠す"),
+                                ui_kit::accent_button(ui, "キーボード表示切替"),
                             )
                             .clicked()
                         {
