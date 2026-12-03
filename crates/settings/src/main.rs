@@ -48,7 +48,7 @@ impl Page {
             Page::Layout => "レイアウト",
             Page::Theme => "テーマ",
             Page::System => "フォント・動作",
-            Page::About => "このアプリについて",
+            Page::About => "情報",
         }
     }
 
@@ -564,7 +564,7 @@ impl SettingsApp {
 
     fn show_about_page(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
-        ui_kit::page_title(ui, "このアプリについて");
+        ui_kit::page_title(ui, "情報");
         ui.add_space(S);
 
         ui_kit::card_frame(ui).show(ui, |ui| {
