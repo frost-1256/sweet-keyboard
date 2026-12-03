@@ -1,0 +1,398 @@
+//! Sweet IME–inspired UI components and theme styling for the settings window:
+//! shared spacing rhythm, Windows 11–style cards, switches, badges, and
+//! sidebar navigation with vector icons.
+
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, RichText, Sense,
+    Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+};
+use sweet_keyboard_view::Theme;
+
+pub const XS: f32 = 4.0;
+pub const S: f32 = 8.0;
+pub const M: f32 = 12.0;
+pub const L: f32 = 16.0;
+
+pub const RADIUS_SMALL: u8 = 4;
+pub const RADIUS_CONTROL: u8 = 6;
+pub const RADIUS_CARD: u8 = 8;
+pub const RADIUS_PILL: u8 = 10;
+
+pub fn margin(x: f32, y: f32) -> Margin {
+    Margin::symmetric(x as i8, y as i8)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NavIcon {
+    Layout,
+    Theme,
+    System,
+    About,
+}
+
+pub struct Appearance {
+    pub panel_fill: Color32,
+    pub sidebar_fill: Color32,
+    pub hairline: Color32,
+    pub accent: Color32,
+    pub selected: Color32,
+    pub hover_fill: Color32,
+}
+
+/// Applies one-time typography and spacing setup (matching Sweet IME).
+pub fn setup(ctx: &egui::Context, font: Option<&std::path::Path>) {
+    if let Some(path) = sweet_keyboard_view::fonts::find(font) {
+        let _ = sweet_keyboard_view::fonts::install(ctx, &path);
+    }
+    ctx.all_styles_mut(|s| {
+        apply_shapes(&mut s.visuals);
+        s.spacing.scroll = egui::style::ScrollStyle::solid();
+        s.spacing.item_spacing = Vec2::splat(S);
+        s.spacing.button_padding = Vec2::new(14.0, 6.0);
+        s.spacing.interact_size.y = 32.0;
+        s.text_styles
+            .insert(egui::TextStyle::Body, FontId::proportional(15.0));
+        s.text_styles
+            .insert(egui::TextStyle::Button, FontId::proportional(14.5));
+        s.text_styles
+            .insert(egui::TextStyle::Heading, FontId::proportional(24.0));
+        s.text_styles
+            .insert(egui::TextStyle::Small, FontId::proportional(12.5));
+    });
+}
+
+fn apply_shapes(visuals: &mut egui::Visuals) {
+    for w in [
+        &mut visuals.widgets.noninteractive,
+        &mut visuals.widgets.inactive,
+        &mut visuals.widgets.hovered,
+        &mut visuals.widgets.active,
+        &mut visuals.widgets.open,
+    ] {
+        w.corner_radius = CornerRadius::same(RADIUS_CONTROL);
+    }
+    visuals.window_corner_radius = CornerRadius::same(RADIUS_CARD);
+    visuals.menu_corner_radius = CornerRadius::same(RADIUS_CARD);
+    visuals.handle_shape = egui::style::HandleShape::Circle;
+}
+
+/// Styles `ctx` to match the currently active keyboard [`Theme`].
+pub fn apply_theme(ctx: &egui::Context, theme: &Theme) -> Appearance {
+    let background = theme.background;
+    let text = theme.text;
+    let accent = theme.accent;
+    let surface = if theme.dark {
+        background.lerp_to_gamma(Color32::WHITE, 0.055)
+    } else {
+        background.lerp_to_gamma(Color32::WHITE, 0.82)
+    };
+    let sidebar_fill = background.lerp_to_gamma(text, if theme.dark { 0.045 } else { 0.03 });
+    let hairline = background.lerp_to_gamma(text, if theme.dark { 0.16 } else { 0.14 });
+    let selected = surface.lerp_to_gamma(accent, if theme.dark { 0.24 } else { 0.16 });
+    let hover_fill = if theme.dark {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+    } else {
+        Color32::from_rgba_unmultiplied(0, 0, 0, 10)
+    };
+
+    ctx.all_styles_mut(|style| {
+        let visuals = &mut style.visuals;
+        *visuals = if theme.dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
+        apply_shapes(visuals);
+        visuals.panel_fill = background;
+        visuals.window_fill = surface;
+        visuals.window_stroke = Stroke::new(1.0, hairline);
+        visuals.faint_bg_color = surface;
+        visuals.extreme_bg_color = background;
+        visuals.weak_text_color = Some(theme.sub_text.lerp_to_gamma(text, 0.15));
+        visuals.slider_trailing_fill = true;
+        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, hairline);
+
+        let track = surface.lerp_to_gamma(text, if theme.dark { 0.18 } else { 0.14 });
+        let button_bg = surface.lerp_to_gamma(text, if theme.dark { 0.08 } else { 0.05 });
+        let button_border = hairline.lerp_to_gamma(text, if theme.dark { 0.18 } else { 0.16 });
+        visuals.widgets.inactive.bg_fill = track;
+        visuals.widgets.inactive.weak_bg_fill = button_bg;
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, button_border);
+        visuals.widgets.hovered.bg_fill = selected;
+        visuals.widgets.hovered.weak_bg_fill = selected;
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, accent);
+        let active_bg = surface.lerp_to_gamma(accent, if theme.dark { 0.30 } else { 0.22 });
+        visuals.widgets.active.bg_fill = active_bg;
+        visuals.widgets.active.weak_bg_fill = active_bg;
+        visuals.widgets.active.bg_stroke = Stroke::new(1.0, accent);
+        visuals.widgets.open.bg_fill = selected;
+        visuals.widgets.open.weak_bg_fill = selected;
+        visuals.widgets.open.bg_stroke = Stroke::new(1.0, accent);
+
+        for w in [
+            &mut visuals.widgets.noninteractive,
+            &mut visuals.widgets.inactive,
+            &mut visuals.widgets.hovered,
+            &mut visuals.widgets.active,
+            &mut visuals.widgets.open,
+        ] {
+            w.fg_stroke.color = text;
+        }
+        visuals.selection.bg_fill = accent;
+        visuals.selection.stroke.color = contrasting_ink(accent);
+    });
+
+    Appearance {
+        panel_fill: background,
+        sidebar_fill,
+        hairline,
+        accent,
+        selected,
+        hover_fill,
+    }
+}
+
+pub fn contrasting_ink(bg: Color32) -> Color32 {
+    if relative_luminance(bg) > 0.36 {
+        Color32::from_rgb(0x1c, 0x18, 0x1e)
+    } else {
+        Color32::WHITE
+    }
+}
+
+fn relative_luminance(c: Color32) -> f32 {
+    let lin = |v: u8| {
+        let s = v as f32 / 255.0;
+        if s <= 0.04045 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+}
+
+pub fn accent_button_fill(accent: Color32) -> Color32 {
+    const MAX_LUM: f32 = 0.183;
+    if relative_luminance(accent) <= MAX_LUM {
+        return accent;
+    }
+    let mut lo = 0.0_f32;
+    let mut hi = 1.0_f32;
+    for _ in 0..10 {
+        let mid = (lo + hi) * 0.5;
+        let c = accent.lerp_to_gamma(Color32::BLACK, mid);
+        if relative_luminance(c) <= MAX_LUM {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    accent.lerp_to_gamma(Color32::BLACK, hi)
+}
+
+pub fn card_frame(ui: &Ui) -> Frame {
+    let v = ui.visuals();
+    Frame::new()
+        .fill(v.faint_bg_color)
+        .stroke(Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color))
+        .corner_radius(CornerRadius::same(RADIUS_CARD))
+        .inner_margin(margin(L, L))
+}
+
+pub fn page_title(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).size(24.0).strong());
+    ui.add_space(XS);
+}
+
+pub fn setting_divider(ui: &mut Ui) {
+    ui.add_space(S);
+    let color = ui.visuals().widgets.noninteractive.bg_stroke.color;
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
+    ui.painter().hline(
+        rect.left()..=rect.right(),
+        rect.center().y,
+        Stroke::new(1.0, color),
+    );
+    ui.add_space(S);
+}
+
+/// One row inside a card: title & description on the left, control on the right.
+pub fn setting_row(ui: &mut Ui, title: &str, desc: &str, control: impl FnOnce(&mut Ui)) {
+    let total_w = ui.available_width();
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(
+            vec2((total_w * 0.62).max(180.0), 0.0),
+            egui::Layout::top_down(egui::Align::LEFT),
+            |ui| {
+                ui.label(RichText::new(title).size(15.0));
+                if !desc.is_empty() {
+                    ui.label(RichText::new(desc).small().weak());
+                }
+            },
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+    });
+}
+
+/// A Windows 11 style on/off switch (adapted from Sweet IME).
+pub fn toggle(ui: &mut Ui, on: &mut bool) -> egui::Response {
+    let size = Vec2::new(42.0, 22.0);
+    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let t = ui.ctx().animate_bool_with_time(response.id, *on, 0.14);
+    let accent = ui.visuals().selection.bg_fill;
+    let off_stroke = ui.visuals().weak_text_color();
+    let radius = rect.height() / 2.0;
+    let painter = ui.painter();
+    if *on {
+        painter.rect_filled(rect, radius, accent);
+    } else {
+        painter.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.2, off_stroke),
+            StrokeKind::Inside,
+        );
+    }
+    let knob_r = if *on { 6.5 } else { 5.5 } + if response.hovered() { 0.8 } else { 0.0 };
+    let x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), t);
+    let knob = if *on {
+        contrasting_ink(accent)
+    } else {
+        off_stroke
+    };
+    painter.circle_filled(pos2(x, rect.center().y), knob_r, knob);
+    response
+}
+
+/// A pill badge (e.g. "使用中", "同期中").
+pub fn badge(ui: &mut Ui, text: &str, fill: Color32, ink: Color32) {
+    Frame::new()
+        .fill(fill)
+        .corner_radius(CornerRadius::same(RADIUS_PILL))
+        .inner_margin(Margin::symmetric(10, 3))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).size(12.0).color(ink).strong());
+        });
+}
+
+/// A compact accent-colored button.
+pub fn accent_button(ui: &Ui, text: &str) -> egui::Button<'static> {
+    let fill = accent_button_fill(ui.visuals().selection.bg_fill);
+    egui::Button::new(RichText::new(text.to_owned()).color(Color32::WHITE)).fill(fill)
+}
+
+/// A preset/segment pill button.
+pub fn chip_button(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
+    let visuals = ui.visuals();
+    let (fill, text_color, stroke) = if selected {
+        let fill = accent_button_fill(visuals.selection.bg_fill);
+        (fill, Color32::WHITE, Stroke::NONE)
+    } else {
+        (
+            visuals.widgets.inactive.weak_bg_fill,
+            visuals.text_color(),
+            visuals.widgets.inactive.bg_stroke,
+        )
+    };
+    ui.add(
+        egui::Button::new(RichText::new(label).size(13.5).color(text_color))
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(CornerRadius::same(RADIUS_CONTROL)),
+    )
+}
+
+impl Appearance {
+    /// Sidebar navigation item with an accent pill indicator and vector icon.
+    pub fn nav_item(
+        &self,
+        ui: &mut Ui,
+        icon: NavIcon,
+        label: &str,
+        selected: bool,
+    ) -> egui::Response {
+        let desired = Vec2::new(ui.available_width(), 36.0);
+        let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
+        let fill = if selected {
+            self.selected
+        } else if response.hovered() {
+            self.hover_fill
+        } else {
+            Color32::TRANSPARENT
+        };
+        if fill != Color32::TRANSPARENT {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(RADIUS_CONTROL), fill);
+        }
+        if selected {
+            let pill = Rect::from_min_size(
+                pos2(rect.left() + 3.0, rect.center().y - 8.0),
+                vec2(3.0, 16.0),
+            );
+            ui.painter()
+                .rect_filled(pill, CornerRadius::same(2), self.accent);
+        }
+
+        let icon_center = pos2(rect.left() + 24.0, rect.center().y);
+        let ink = if selected {
+            self.accent
+        } else {
+            ui.visuals().text_color()
+        };
+        paint_nav_icon(ui.painter(), icon, icon_center, ink);
+
+        ui.painter().text(
+            pos2(rect.left() + 42.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(14.5),
+            ui.visuals().text_color(),
+        );
+        response
+    }
+}
+
+fn paint_nav_icon(p: &egui::Painter, icon: NavIcon, c: Pos2, color: Color32) {
+    let stroke = Stroke::new(1.5, color);
+    match icon {
+        NavIcon::Layout => {
+            let r = Rect::from_center_size(c, vec2(15.0, 11.0));
+            p.rect_stroke(r, CornerRadius::same(2), stroke, StrokeKind::Middle);
+            for i in 0..3 {
+                let x = r.left() + 3.0 + i as f32 * 4.5;
+                p.line_segment(
+                    [pos2(x, r.top() + 3.5), pos2(x + 2.0, r.top() + 3.5)],
+                    stroke,
+                );
+            }
+            p.line_segment(
+                [
+                    pos2(r.left() + 4.0, r.bottom() - 3.0),
+                    pos2(r.right() - 4.0, r.bottom() - 3.0),
+                ],
+                stroke,
+            );
+        }
+        NavIcon::Theme => {
+            p.circle_stroke(c, 7.0, stroke);
+            p.circle_filled(pos2(c.x - 2.5, c.y - 2.0), 1.4, color);
+            p.circle_filled(pos2(c.x + 2.5, c.y - 2.0), 1.4, color);
+            p.circle_filled(pos2(c.x + 2.0, c.y + 2.2), 1.4, color);
+        }
+        NavIcon::System => {
+            p.circle_stroke(c, 3.0, stroke);
+            p.circle_stroke(c, 6.5, Stroke::new(1.2, color));
+        }
+        NavIcon::About => {
+            p.circle_stroke(c, 7.0, stroke);
+            p.circle_filled(pos2(c.x, c.y - 3.0), 1.1, color);
+            p.line_segment([pos2(c.x, c.y - 0.5), pos2(c.x, c.y + 4.0)], stroke);
+        }
+    }
+}

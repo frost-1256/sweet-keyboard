@@ -6,16 +6,16 @@
 //! sweet-keyboard toggle
 //! ```
 
-mod config;
 #[cfg(target_os = "linux")]
 mod portal;
-mod sweet_sync;
 #[cfg(target_os = "linux")]
 mod uinput;
 #[cfg(target_os = "linux")]
 mod vkbd;
 #[cfg(target_os = "linux")]
 mod wayland;
+
+use sweet_keyboard_config as config;
 
 #[cfg(target_os = "linux")]
 fn print_usage() {
@@ -78,7 +78,7 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if let Err(e) = wayland::run(settings) {
+    if let Err(e) = wayland::run(settings, cli) {
         eprintln!("sweet-keyboard: {e}");
         std::process::exit(1);
     }

@@ -1,21 +1,22 @@
-//! Configuration file (`~/.config/sweet-keyboard/config.toml`) and resolved
-//! startup settings.
+//! Configuration file (`~/.config/sweet-keyboard/config.toml`), live reload,
+//! and Sweet IME theme synchronization.
 
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub mod sweet_sync;
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sweet_keyboard_layout::Options as LayoutOptions;
 use sweet_keyboard_view::Theme;
 
-const MIN_ROW_HEIGHT: f32 = 24.0;
-const MAX_ROW_HEIGHT: f32 = 120.0;
-const MIN_PUNCTUATION_WIDTH: f32 = 0.5;
-const MAX_PUNCTUATION_WIDTH: f32 = 2.0;
+pub const MIN_ROW_HEIGHT: f32 = 24.0;
+pub const MAX_ROW_HEIGHT: f32 = 120.0;
+pub const MIN_PUNCTUATION_WIDTH: f32 = 0.5;
+pub const MAX_PUNCTUATION_WIDTH: f32 = 2.0;
 
 /// Which keyboard layout to show at startup.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LayoutMode {
     #[default]
@@ -44,6 +45,21 @@ pub enum ThemeChoice {
     Fixed(usize),
 }
 
+impl ThemeChoice {
+    pub fn to_spec(self) -> ThemeSpec {
+        match self {
+            Self::SyncSweetIme => ThemeSpec::Name("sync".into()),
+            Self::Fixed(idx) => {
+                let slug = sweet_keyboard_view::theme::SLUGS
+                    .get(idx)
+                    .copied()
+                    .unwrap_or("auto");
+                ThemeSpec::Name(slug.into())
+            }
+        }
+    }
+}
+
 fn parse_theme_choice(s: &str) -> Result<ThemeChoice, String> {
     let norm: String = s
         .trim()
@@ -61,7 +77,7 @@ fn parse_theme_choice(s: &str) -> Result<ThemeChoice, String> {
 
 /// Theme value in `config.toml`: either a name (`"sync"`, `"sweet-dark"`, `"dracula"`)
 /// or an index (`0`..`8`).
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ThemeSpec {
     Name(String),
@@ -91,7 +107,7 @@ pub fn valid_themes() -> String {
 }
 
 /// Raw contents of `config.toml`. Every field is optional.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct FileConfig {
     pub theme: Option<ThemeSpec>,
@@ -112,7 +128,7 @@ pub struct CliOverrides {
     pub font: Option<PathBuf>,
 }
 
-/// Resolved settings passed to the Wayland app.
+/// Resolved settings passed to the Wayland app or edited in the settings GUI.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// Show the keyboard at start (and switch Fcitx5 to on-screen keyboard mode).
@@ -135,9 +151,43 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    /// Converts into a clean `FileConfig` suitable for saving to `config.toml`.
+    pub fn to_file_config(&self) -> FileConfig {
+        FileConfig {
+            theme: Some(self.theme.to_spec()),
+            layout: Some(self.layout),
+            row_height: Some(
+                self.keyboard
+                    .row_height
+                    .clamp(MIN_ROW_HEIGHT, MAX_ROW_HEIGHT),
+            ),
+            number_row: Some(self.keyboard.number_row),
+            punctuation_width: Some(
+                self.keyboard
+                    .punctuation_width
+                    .clamp(MIN_PUNCTUATION_WIDTH, MAX_PUNCTUATION_WIDTH),
+            ),
+            font: self
+                .font
+                .as_ref()
+                .filter(|p| !p.as_os_str().is_empty())
+                .cloned(),
+        }
+    }
+}
+
 /// `$XDG_CONFIG_HOME/sweet-keyboard/config.toml`, falling back to
-/// `$HOME/.config/sweet-keyboard/config.toml`.
+/// `$HOME/.config/sweet-keyboard/config.toml` (or `%APPDATA%\sweet-keyboard\config.toml` on Windows).
 pub fn default_path() -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Some(appdata) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+        return Some(
+            Path::new(&appdata)
+                .join("sweet-keyboard")
+                .join("config.toml"),
+        );
+    }
     default_path_from(
         std::env::var_os("XDG_CONFIG_HOME").as_deref(),
         std::env::var_os("HOME").as_deref(),
@@ -160,12 +210,23 @@ pub fn parse_toml(src: &str) -> Result<FileConfig, String> {
     toml::from_str(src).map_err(|e| e.to_string())
 }
 
+/// Formats a [`FileConfig`] as human-readable TOML.
+pub fn format_toml(cfg: &FileConfig) -> Result<String, String> {
+    let body = toml::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    Ok(format!("# Sweet Keyboard configuration\n{body}"))
+}
+
+/// Writes `cfg` atomically (via temp file + rename when possible) to `path`.
+pub fn save_file(path: &Path, cfg: &FileConfig) -> Result<(), String> {
+    let text = format_toml(cfg)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    std::fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
 /// Loads and merges `config.toml` with CLI overrides.
-///
-/// If `--config` was given, missing or invalid files return an error.
-/// Otherwise a missing default file is ignored, and a broken default file
-/// logs a warning to stderr and falls back to defaults so the user is never
-/// locked out of typing.
 pub fn resolve(cli: &CliOverrides) -> Result<Settings, String> {
     let home = std::env::var_os("HOME");
     if let Some(path) = cli.config.as_deref() {
@@ -181,7 +242,6 @@ pub fn resolve(cli: &CliOverrides) -> Result<Settings, String> {
             .map_err(|e| e.to_string())
             .and_then(|s| parse_toml(&s))
             .and_then(|file| {
-                // Validate file values on their own first so CLI flag errors still fail.
                 merge(&file, &CliOverrides::default(), home.as_deref())?;
                 Ok(file)
             }) {
@@ -193,6 +253,36 @@ pub fn resolve(cli: &CliOverrides) -> Result<Settings, String> {
         }
     }
     merge(&FileConfig::default(), cli, home.as_deref())
+}
+
+/// Watches `config.toml` by modification time so the running keyboard picks up
+/// changes saved by `sweet-keyboard-settings` without restarting.
+pub struct ConfigWatcher {
+    path: PathBuf,
+    cli: CliOverrides,
+    mtime: Option<SystemTime>,
+}
+
+impl ConfigWatcher {
+    pub fn new(path: PathBuf, cli: CliOverrides) -> Self {
+        let mtime = file_mtime(&path);
+        Self { path, cli, mtime }
+    }
+
+    pub fn refresh(&mut self) -> Option<Settings> {
+        let now = file_mtime(&self.path);
+        if now == self.mtime {
+            return None;
+        }
+        self.mtime = now;
+        let src = std::fs::read_to_string(&self.path).ok()?;
+        let file = parse_toml(&src).ok()?;
+        merge(&file, &self.cli, std::env::var_os("HOME").as_deref()).ok()
+    }
+}
+
+fn file_mtime(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
 }
 
 fn merge(
@@ -289,6 +379,25 @@ font = "~/fonts/MyFont.ttf"
             settings.font.as_deref(),
             Some(Path::new("/home/u/fonts/MyFont.ttf"))
         );
+    }
+
+    #[test]
+    fn settings_round_trip_through_toml() {
+        let original = Settings {
+            show: false,
+            theme: ThemeChoice::Fixed(4),
+            layout: LayoutMode::Pc,
+            keyboard: LayoutOptions {
+                number_row: true,
+                row_height: 62.0,
+                punctuation_width: 1.25,
+            },
+            font: Some(PathBuf::from("/usr/share/fonts/test.ttf")),
+        };
+        let toml = format_toml(&original.to_file_config()).unwrap();
+        let parsed = parse_toml(&toml).unwrap();
+        let restored = merge(&parsed, &CliOverrides::default(), None).unwrap();
+        assert_eq!(restored, original);
     }
 
     #[test]

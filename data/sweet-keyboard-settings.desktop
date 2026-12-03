@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Sweet Keyboard Settings
+Name[ja]=Sweet Keyboard の設定
+GenericName=On-Screen Keyboard Settings
+Comment=Configure layout, theme, and fonts for Sweet Keyboard
+Comment[ja]=Sweet Keyboard の配列・テーマ・フォントを設定
+Exec=sweet-keyboard-settings
+Icon=preferences-desktop-keyboard
+Terminal=false
+Categories=Settings;DesktopSettings;Accessibility;
+StartupNotify=true

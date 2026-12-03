@@ -10,10 +10,9 @@ name = "sweet-keyboard"
 path = "src/main.rs"
 
 [dependencies]
+sweet-keyboard-config.workspace = true
 sweet-keyboard-layout.workspace = true
 sweet-keyboard-view.workspace = true
-serde = { version = "1", features = ["derive"] }
-toml = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 sweet-keyboard-fcitx.workspace = true
