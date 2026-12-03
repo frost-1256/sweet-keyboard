@@ -427,40 +427,44 @@ impl Appearance {
 }
 
 fn paint_nav_icon(p: &egui::Painter, icon: NavIcon, c: Pos2, color: Color32) {
-    let stroke = Stroke::new(1.5, color);
+    let pt = |dx: f32, dy: f32| pos2(c.x + dx, c.y + dy);
+    let rect = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(pt(x0, y0), pt(x1, y1));
+    let stroke = Stroke::new(1.35, color);
+
     match icon {
         NavIcon::Layout => {
-            let r = Rect::from_center_size(c, vec2(15.0, 11.0));
-            p.rect_stroke(r, CornerRadius::same(2), stroke, StrokeKind::Middle);
-            for i in 0..3 {
-                let x = r.left() + 3.0 + i as f32 * 4.5;
-                p.line_segment(
-                    [pos2(x, r.top() + 3.5), pos2(x + 2.0, r.top() + 3.5)],
-                    stroke,
-                );
-            }
-            p.line_segment(
-                [
-                    pos2(r.left() + 4.0, r.bottom() - 3.0),
-                    pos2(r.right() - 4.0, r.bottom() - 3.0),
-                ],
+            p.rect_stroke(
+                rect(-6.0, -4.0, 6.0, 4.0),
+                CornerRadius::same(2),
                 stroke,
+                StrokeKind::Middle,
             );
+            for dx in [-3.2, 0.0, 3.2] {
+                p.circle_filled(pt(dx, -1.4), 0.7, color);
+            }
+            p.line_segment([pt(-3.2, 1.8), pt(3.2, 1.8)], stroke);
         }
         NavIcon::Theme => {
-            p.circle_stroke(c, 7.0, stroke);
-            p.circle_filled(pos2(c.x - 2.5, c.y - 2.0), 1.4, color);
-            p.circle_filled(pos2(c.x + 2.5, c.y - 2.0), 1.4, color);
-            p.circle_filled(pos2(c.x + 2.0, c.y + 2.2), 1.4, color);
+            p.circle_stroke(c, 5.5, stroke);
+            p.circle_filled(pt(-2.0, -1.8), 0.9, color);
+            p.circle_filled(pt(2.0, -1.8), 0.9, color);
+            p.circle_filled(pt(-2.1, 1.8), 0.9, color);
+            p.circle_stroke(pt(2.0, 2.0), 1.1, stroke);
         }
         NavIcon::System => {
-            p.circle_stroke(c, 3.0, stroke);
-            p.circle_stroke(c, 6.5, Stroke::new(1.2, color));
+            // Two horizontal sliders (standard preferences / tune icon).
+            p.line_segment([pt(-5.5, -2.5), pt(-3.5, -2.5)], stroke);
+            p.circle_stroke(pt(-1.5, -2.5), 2.0, stroke);
+            p.line_segment([pt(0.5, -2.5), pt(5.5, -2.5)], stroke);
+
+            p.line_segment([pt(-5.5, 2.5), pt(-0.5, 2.5)], stroke);
+            p.circle_stroke(pt(1.5, 2.5), 2.0, stroke);
+            p.line_segment([pt(3.5, 2.5), pt(5.5, 2.5)], stroke);
         }
         NavIcon::About => {
-            p.circle_stroke(c, 7.0, stroke);
-            p.circle_filled(pos2(c.x, c.y - 3.0), 1.1, color);
-            p.line_segment([pos2(c.x, c.y - 0.5), pos2(c.x, c.y + 4.0)], stroke);
+            p.circle_stroke(c, 5.5, stroke);
+            p.circle_filled(pt(0.0, -2.5), 0.8, color);
+            p.line_segment([pt(0.0, -0.6), pt(0.0, 3.0)], stroke);
         }
     }
 }
