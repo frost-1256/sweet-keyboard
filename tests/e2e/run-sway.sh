@@ -12,7 +12,9 @@
 #   sweetime.so and share/, with io.github.sweetime.Keyboard1) and
 #   SWEET_IME_DICT to its system.dict.
 # - mozc: needs fcitx5-mozc installed.
-# E2E_EXPECT is the text foot must receive (default 感じ).
+# E2E_SCENARIO picks the taps: kanji (default; かんじ → 感じ) or pc (the
+# PC layout: Ctrl+A, x and Tab, which cat writes as ^A x and a tab).
+# E2E_EXPECT is the text foot must receive (default per scenario).
 # Build first:
 #   cargo build --release -p sweet-keyboard --bin sweet-keyboard --example vtap
 # Needs fcitx5 (5.1+, with the virtualkeyboard add-on), sway, foot, grim,
@@ -20,7 +22,12 @@
 set -u
 out=$(readlink -f "${1:?usage: run-sway.sh OUT_DIR}")
 im=${E2E_IM:-sweetime}
-expect=${E2E_EXPECT:-感じ}
+scenario=${E2E_SCENARIO:-kanji}
+if [ "$scenario" = pc ]; then
+    expect=${E2E_EXPECT:-$(printf '\001x\t')}
+else
+    expect=${E2E_EXPECT:-感じ}
+fi
 bin=$(readlink -f "${CARGO_TARGET_DIR:-$(dirname "$0")/../../target}/release")
 pkg=
 if [ "$im" = sweetime ]; then
@@ -71,8 +78,45 @@ if [ "$im" = mozc ]; then
     paging='962,506 sleep:300 run:grim\ $out/4b-next-page.png 926,506 sleep:300'
 fi
 
+# The taps (vtap steps; $out expands in the session). 1024x768: the phone
+# layout is 284 dp tall, its 44 dp candidate bar starts at y=484 and the
+# key rows (58 dp) at y=532; ten keys are 102.4 dp wide. The first input
+# method is keyboard-us, so the keyboard starts in English.
+case $scenario in
+kanji)
+    # The globe key (x=307) switches to the Japanese engine. Then k a n j i,
+    # Space (convert), Space (candidate list), the page buttons for Mozc,
+    # the first candidate, and Enter twice (the second sends the newline
+    # foot hands to cat).
+    steps='run:grim\ $out/1-start.png
+        307,735 sleep:500 run:grim\ $out/2-japanese.png
+        768,619 51,619 717,677 666,619 768,561 run:grim\ $out/3-kanji.png
+        461,735 sleep:300 run:grim\ $out/4a-converted.png
+        461,735 sleep:500 run:grim\ $out/4-candidates.png
+        '"$paging"'
+        40,506 sleep:300 run:grim\ $out/5-picked.png
+        947,735 947,735 sleep:500 run:grim\ $out/6-done.png'
+    ;;
+pc)
+    # The layout switch in the toolbar (x=66) opens the PC layout: 342 dp
+    # tall, bar at y=426, rows from y=474, keys 1024/14.5 dp wide. Then
+    # Ctrl a (^A), x, Tab and Enter.
+    steps='run:grim\ $out/1-start.png
+        66,506 sleep:500 run:grim\ $out/2-pc.png
+        62,619 sleep:300 run:grim\ $out/3-ctrl.png
+        159,619 282,677 53,561
+        962,619 sleep:500 run:grim\ $out/4-done.png'
+    ;;
+*)
+    echo "unknown E2E_SCENARIO $scenario" >&2
+    exit 2
+    ;;
+esac
+# One line, so the session can `eval "set -- $steps"`.
+steps=$(printf '%s' "$steps" | tr '\n' ' ')
+
 dbus-run-session -- sh -c '
-    out=$1; tmp=$2; bin=$3; paging=$4
+    out=$1; tmp=$2; bin=$3; steps=$4
     WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \
         sway -c "$tmp/config/sway/config" >"$out/sway.log" 2>&1 &
     for i in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/wayland-1" ] && break; sleep 0.2; done
@@ -83,26 +127,11 @@ dbus-run-session -- sh -c '
     sleep 2
     "$bin/sweet-keyboard" --show >"$out/osk.log" 2>&1 &
     sleep 2
-    # 1024x768: the keyboard is 284 dp tall, its 44 dp candidate bar starts
-    # at y=484 and the key rows (58 dp) at y=532; ten keys are 102.4 dp wide.
-    # The first input method is keyboard-us, so the keyboard starts in
-    # English: the globe key (x=307) switches to the Japanese engine. Then
-    # k a n j i, Space (convert), Space (candidate list), the page buttons
-    # for Mozc, the first candidate, and Enter twice (the second sends the
-    # newline foot hands to cat).
-    eval "set -- $paging"
-    "$bin/examples/vtap" 1024 768 \
-        "run:grim $out/1-start.png" \
-        307,735 sleep:500 "run:grim $out/2-japanese.png" \
-        768,619 51,619 717,677 666,619 768,561 "run:grim $out/3-kanji.png" \
-        461,735 sleep:300 "run:grim $out/4a-converted.png" \
-        461,735 sleep:500 "run:grim $out/4-candidates.png" \
-        "$@" \
-        40,506 sleep:300 "run:grim $out/5-picked.png" \
-        947,735 947,735 sleep:500 "run:grim $out/6-done.png" >"$out/vtap.log" 2>&1
+    eval "set -- $steps"
+    "$bin/examples/vtap" 1024 768 "$@" >"$out/vtap.log" 2>&1
     pkill -f "$bin/sweet-keyboard"; pkill foot; pkill fcitx5; pkill mozc_server; pkill sway
     wait 2>/dev/null
-' sh "$out" "$tmp" "$bin" "$paging"
+' sh "$out" "$tmp" "$bin" "$steps"
 
 echo "typed: $(cat "$out/typed.txt" 2>/dev/null | head -1)"
 if grep -q "$expect" "$out/typed.txt" 2>/dev/null; then

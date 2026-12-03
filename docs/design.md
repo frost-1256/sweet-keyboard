@@ -141,7 +141,8 @@ Sweet IME の fcitx5 アドオンは fcitx5 のプロセス内で動いている
   - テーマは Sweet ライト/ダーク, さくら, 抹茶, ミッドナイト, ラベンダー, Dracula（Material 3 は Linux では baseline の固定色）。
   - フリックガイド、キープレビュー、長押しヒント、キーリピート（BackSpace/矢印）、スペースバーのスワイプによるカーソル移動も移植する。
 - フォーカスを奪わないことが必須。
-  - Wayland: `wlr-layer-shell` で画面下に貼り付け、`keyboard_interactivity = none` にして exclusive zone を確保する。KDE Plasma / wlroots 系 / Hyprland で動く。GNOME (Mutter) は layer-shell に対応していないので対象外。
+  - Wayland: `wlr-layer-shell` で画面下に貼り付け、`keyboard_interactivity = none` にして exclusive zone を確保する。KDE Plasma / wlroots 系 / Hyprland で動く。
+  - **GNOME は後回し（決定、2026-12-03）。** Mutter は layer-shell に対応していない。対応するときは、GNOME Shell 拡張機能を「器」にする案が有力。拡張機能が `Main.layoutManager.addTopChrome(..., { affectsStruts: true })` で画面下に表示領域を置き、入力を D-Bus で Rust 側に渡して、Rust 側が描いた画像を表示する。先に試作で確かめること: GNOME（Mutter → IBus 経路の fcitx5）で仮想キーボード API のキーが届くか、拡張機能の表示がフォーカスを奪わないか。
   - **X11 には対応しない（決定、2026-12-03）。** Wayland（layer-shell のあるコンポジタ）だけを対象にする。
 - 入力はタッチを優先し、マウスでも使えるようにする。マルチタッチのロールオーバーは Android 版の `onTouchEvent` に合わせる。
 

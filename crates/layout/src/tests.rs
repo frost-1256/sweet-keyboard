@@ -318,3 +318,195 @@ fn password_fields_drop_the_globe_key() {
     let units: f32 = kb.rows()[3].iter().map(|k| k.width).sum();
     assert_eq!(units, 10.0);
 }
+
+// ---- PC layout ------------------------------------------------------
+
+fn pc_keyboard() -> Keyboard {
+    let mut kb = keyboard();
+    kb.set_pc(true);
+    kb
+}
+
+fn key_with(keysym: u32, state: u32) -> Output {
+    Output::Key { keysym, state }
+}
+
+#[test]
+fn pc_rows_are_equally_wide_with_up_above_down() {
+    let kb = pc_keyboard();
+    assert_eq!(kb.page(), Page::Pc);
+    assert_eq!(kb.rows().len(), 5);
+    for row in kb.rows() {
+        let units: f32 = row.iter().map(|k| k.width).sum();
+        assert!((units - 14.5).abs() < 1e-3, "{units}");
+    }
+    let find = |code| {
+        kb.rows()
+            .iter()
+            .flatten()
+            .find(|k| k.code == code)
+            .unwrap()
+            .rect
+    };
+    let up = find(Code::Special(keysym::UP));
+    let down = find(Code::Special(keysym::DOWN));
+    assert!((up.center_x() - down.center_x()).abs() < 1e-3);
+}
+
+#[test]
+fn switching_layouts_goes_home() {
+    let mut kb = keyboard();
+    tap(&mut kb, Code::Symbols);
+    kb.set_pc(true);
+    assert_eq!(kb.page(), Page::Pc);
+    kb.set_pc(false);
+    assert_eq!(kb.page(), Page::Letters);
+}
+
+#[test]
+fn ctrl_rides_on_the_next_key_only() {
+    let mut kb = pc_keyboard();
+    tap(&mut kb, Code::Modifier(Modifier::Ctrl));
+    assert_eq!(kb.modifier(Modifier::Ctrl), Latch::Once);
+    assert_eq!(
+        tap(&mut kb, Code::Char('c')),
+        [key_with('c' as u32, keysym::CONTROL_MASK)]
+    );
+    assert_eq!(kb.modifier(Modifier::Ctrl), Latch::Off);
+    assert_eq!(tap(&mut kb, Code::Char('c')), [key('c' as u32)]);
+}
+
+#[test]
+fn a_double_tap_locks_a_modifier() {
+    let mut kb = pc_keyboard();
+    tap_at(&mut kb, Code::Modifier(Modifier::Alt), 1_000);
+    tap_at(&mut kb, Code::Modifier(Modifier::Alt), 1_200);
+    assert_eq!(kb.modifier(Modifier::Alt), Latch::Locked);
+    let alt = kb
+        .rows()
+        .iter()
+        .flatten()
+        .find(|k| k.code == Code::Modifier(Modifier::Alt))
+        .unwrap();
+    assert!(kb.is_locked(alt) && kb.is_on(alt));
+    tap(&mut kb, Code::Special(keysym::TAB));
+    assert_eq!(
+        tap(&mut kb, Code::Special(keysym::TAB)),
+        [key_with(keysym::TAB, keysym::MOD1_MASK)]
+    );
+    tap(&mut kb, Code::Modifier(Modifier::Alt));
+    assert_eq!(kb.modifier(Modifier::Alt), Latch::Off);
+}
+
+#[test]
+fn modifiers_combine() {
+    let mut kb = pc_keyboard();
+    tap(&mut kb, Code::Modifier(Modifier::Ctrl));
+    tap(&mut kb, Code::Shift);
+    assert_eq!(
+        tap(&mut kb, Code::Char('t')),
+        [key_with(
+            'T' as u32,
+            keysym::CONTROL_MASK | keysym::SHIFT_MASK
+        )]
+    );
+    tap(&mut kb, Code::Modifier(Modifier::Super));
+    let (x, y) = center(&kb, Code::Left);
+    assert_eq!(
+        kb.pointer_down(0, x, y, 20_000),
+        [key_with(keysym::LEFT, keysym::MOD4_MASK)]
+    );
+}
+
+#[test]
+fn shift_types_the_upper_character_of_pc_keys() {
+    let mut kb = pc_keyboard();
+    let one = kb.rows()[0]
+        .iter()
+        .find(|k| k.code == Code::Char('1'))
+        .unwrap();
+    assert_eq!(one.hint, Some('!'));
+    tap(&mut kb, Code::Shift);
+    let one = kb.rows()[0]
+        .iter()
+        .find(|k| k.code == Code::Char('1'))
+        .unwrap();
+    assert_eq!(kb.face(one), Face::Text("!".into()));
+    assert_eq!(
+        tap(&mut kb, Code::Char('1')),
+        [key_with('!' as u32, keysym::SHIFT_MASK)]
+    );
+    assert!(!kb.upper());
+    // Shift also rides on Tab and the arrows (Shift+Tab, selecting text).
+    tap(&mut kb, Code::Shift);
+    assert_eq!(
+        tap(&mut kb, Code::Special(keysym::TAB)),
+        [key_with(keysym::TAB, keysym::SHIFT_MASK)]
+    );
+}
+
+#[test]
+fn pc_punctuation_is_ascii_even_in_japanese() {
+    let kb = pc_keyboard();
+    let comma = kb.rows()[3]
+        .iter()
+        .find(|k| k.code == Code::Char(','))
+        .unwrap();
+    assert_eq!(kb.face(comma), Face::Text(",".into()));
+}
+
+#[test]
+fn fn_turns_digits_into_function_keys() {
+    let mut kb = pc_keyboard();
+    tap(&mut kb, Code::Fn);
+    let one = kb.rows()[0]
+        .iter()
+        .find(|k| k.code == Code::Char('1'))
+        .unwrap();
+    assert_eq!(kb.face(one), Face::Text("F1".into()));
+    assert_eq!(tap(&mut kb, Code::Char('5')), [key(keysym::F1 + 4)]);
+    assert_eq!(kb.fn_key(), Latch::Off);
+    tap(&mut kb, Code::Fn);
+    assert_eq!(tap(&mut kb, Code::Char('=')), [key(keysym::F1 + 11)]);
+    tap(&mut kb, Code::Fn);
+    let (x, y) = center(&kb, Code::Left);
+    assert_eq!(kb.pointer_down(0, x, y, 30_000), [key(keysym::HOME)]);
+    kb.pointer_up(0, 30_050);
+    tap(&mut kb, Code::Fn);
+    assert_eq!(tap(&mut kb, Code::Backspace), [key(keysym::DELETE)]);
+}
+
+#[test]
+fn up_down_and_delete_repeat() {
+    let mut kb = pc_keyboard();
+    let (x, y) = center(&kb, Code::Special(keysym::DOWN));
+    assert_eq!(kb.pointer_down(0, x, y, 0), [key(keysym::DOWN)]);
+    assert_eq!(kb.tick(400), [key(keysym::DOWN)]);
+    kb.pointer_up(0, 410);
+}
+
+#[test]
+fn escape_and_tab_are_sent_as_keys() {
+    let mut kb = pc_keyboard();
+    assert_eq!(
+        tap(&mut kb, Code::Special(keysym::ESCAPE)),
+        [key(keysym::ESCAPE)]
+    );
+    assert_eq!(tap(&mut kb, Code::Special(keysym::TAB)), [key(keysym::TAB)]);
+}
+
+#[test]
+fn the_globe_key_keeps_the_pc_layout() {
+    let mut kb = pc_keyboard();
+    assert_eq!(tap(&mut kb, Code::Mode), [Output::ToggleMode]);
+    assert_eq!(kb.page(), Page::Pc);
+}
+
+#[test]
+fn leaving_the_pc_layout_releases_modifiers() {
+    let mut kb = pc_keyboard();
+    tap_at(&mut kb, Code::Modifier(Modifier::Ctrl), 1_000);
+    tap_at(&mut kb, Code::Modifier(Modifier::Ctrl), 1_100);
+    kb.set_pc(false);
+    assert_eq!(tap(&mut kb, Code::Char('a')), [key('a' as u32)]);
+}

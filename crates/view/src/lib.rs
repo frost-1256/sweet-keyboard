@@ -36,6 +36,8 @@ pub enum Event {
     /// Show the engine's previous or next page of candidates.
     PrevPage,
     NextPage,
+    /// The keyboard switched to the PC layout (true) or the phone layout.
+    LayoutSwitched(bool),
 }
 
 /// The candidates from the engine (Fcitx5's `UpdateCandidateArea`).
@@ -74,6 +76,7 @@ enum BarTarget {
     Hide,
     PrevPage,
     NextPage,
+    SwitchLayout,
 }
 
 #[derive(Clone, Debug)]
@@ -260,6 +263,11 @@ impl Osk {
                     Some(BarTarget::Hide) => vec![Event::Hide],
                     Some(BarTarget::PrevPage) => vec![Event::PrevPage],
                     Some(BarTarget::NextPage) => vec![Event::NextPage],
+                    Some(BarTarget::SwitchLayout) => {
+                        let pc = !self.keyboard.pc();
+                        self.keyboard.set_pc(pc);
+                        vec![Event::LayoutSwitched(pc)]
+                    }
                     None => Vec::new(),
                 },
                 _ => Vec::new(),
@@ -319,7 +327,14 @@ impl Osk {
             return Some(BarTarget::Hide);
         }
         if self.candidates.items.is_empty() {
-            return (x < BAR_BUTTON && self.keyboard.undo_available()).then_some(BarTarget::Undo);
+            // The toolbar: Undo, then the layout switch.
+            return if x < BAR_BUTTON {
+                self.keyboard.undo_available().then_some(BarTarget::Undo)
+            } else if x < 2.0 * BAR_BUTTON {
+                Some(BarTarget::SwitchLayout)
+            } else {
+                None
+            };
         }
         let (_, right) = self.candidate_area();
         if self.candidates.paged() && x >= right {
@@ -375,6 +390,10 @@ impl Osk {
             };
             let undo = pos2(origin.x + BAR_BUTTON / 2.0, center_y);
             icons::draw(painter, AnyIcon::Key(Icon::Undo), undo, 22.0, ink);
+            // The layout switch shows in the accent color on the PC layout.
+            let switch = pos2(origin.x + BAR_BUTTON * 1.5, center_y);
+            let ink = if self.keyboard.pc() { t.accent } else { t.text };
+            icons::draw(painter, AnyIcon::Extra(Extra::Keyboard), switch, 22.0, ink);
             return;
         }
 
@@ -565,6 +584,13 @@ impl Osk {
                         }
                         draw_centered(painter, &label, size, ink, rect.center());
                     }
+                }
+                // A locked Ctrl, Alt, Super or Fn gets a bar under its label.
+                if kb.is_locked(k) {
+                    let y = rect.bottom() - 7.0;
+                    let x = rect.center().x;
+                    painter
+                        .line_segment([pos2(x - 9.0, y), pos2(x + 9.0, y)], Stroke::new(2.0, ink));
                 }
             }
         }

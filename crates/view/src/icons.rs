@@ -7,6 +7,8 @@ use sweet_keyboard_layout::Icon;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Extra {
     Collapse,
+    /// Switches between the phone and the PC layout.
+    Keyboard,
 }
 
 /// An icon to draw: a key's or a view-only one.
@@ -47,6 +49,21 @@ impl Grid {
 
     fn circle(&self, painter: &Painter, x: f32, y: f32, r: f32) {
         painter.circle_stroke(self.p(x, y), r * self.unit, self.stroke);
+    }
+
+    fn dot(&self, painter: &Painter, x: f32, y: f32, r: f32) {
+        painter.circle_filled(self.p(x, y), r * self.unit, self.color);
+    }
+
+    fn round_rect(&self, painter: &Painter, corners: [f32; 4], radius: f32) {
+        let [l, t, r, b] = corners;
+        let rect = egui::Rect::from_min_max(self.p(l, t), self.p(r, b));
+        painter.rect_stroke(
+            rect,
+            egui::CornerRadius::from(radius * self.unit),
+            self.stroke,
+            egui::StrokeKind::Middle,
+        );
     }
 
     /// An open arrow head at (x, y) pointing right (`dir` 1) or left (-1).
@@ -155,6 +172,8 @@ pub fn draw(painter: &Painter, icon: AnyIcon, center: Pos2, size: f32, color: Co
         }
         AnyIcon::Key(Icon::Left) => g.fill(painter, &[(15.5, 6.5), (7.5, 12.0), (15.5, 17.5)]),
         AnyIcon::Key(Icon::Right) => g.fill(painter, &[(8.5, 6.5), (16.5, 12.0), (8.5, 17.5)]),
+        AnyIcon::Key(Icon::Up) => g.fill(painter, &[(6.5, 15.5), (12.0, 7.5), (17.5, 15.5)]),
+        AnyIcon::Key(Icon::Down) => g.fill(painter, &[(6.5, 8.5), (12.0, 16.5), (17.5, 8.5)]),
         AnyIcon::Key(Icon::Globe) => {
             g.circle(painter, 12.0, 12.0, 9.0);
             let oval: Vec<(f32, f32)> = (0..32)
@@ -184,6 +203,15 @@ pub fn draw(painter: &Painter, icon: AnyIcon, center: Pos2, size: f32, color: Co
         }
         AnyIcon::Extra(Extra::Collapse) => {
             g.line(painter, &[(6.0, 9.0), (12.0, 15.0), (18.0, 9.0)])
+        }
+        AnyIcon::Extra(Extra::Keyboard) => {
+            g.round_rect(painter, [2.5, 5.5, 21.5, 18.5], 2.5);
+            for i in 0..4 {
+                let x = 6.5 + i as f32 * 3.7;
+                g.dot(painter, x, 9.5, 0.9);
+                g.dot(painter, x, 12.3, 0.9);
+            }
+            g.line(painter, &[(8.0, 15.3), (16.0, 15.3)]);
         }
     }
 }

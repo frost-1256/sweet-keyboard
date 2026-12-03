@@ -3,6 +3,7 @@
 //! ```text
 //! sweet-keyboard-preview [--theme N] [--english] [--composing] [--converting]
 //!                        [--candidates] [--page letters|symbols|more|numpad]
+//!                        [--pc] [--tap LABEL]...
 //!                        [--press KEY] [--width DP] [--screenshot OUT.png]
 //!                        [--soft OUT.png [--scale PPP]]
 //! ```
@@ -24,6 +25,10 @@ struct Args {
     composing: bool,
     converting: bool,
     candidates: bool,
+    /// Start with the PC layout.
+    pc: bool,
+    /// Labels of keys to tap first (e.g. Ctrl Ctrl to lock Ctrl).
+    taps: Vec<String>,
     page: Option<String>,
     press: Option<String>,
     width: Option<f32>,
@@ -54,6 +59,8 @@ fn parse_args() -> Result<Args, String> {
                 a.converting = true;
             }
             "--candidates" => a.candidates = true,
+            "--pc" => a.pc = true,
+            "--tap" => a.taps.push(value("--tap")?),
             "--page" => a.page = Some(value("--page")?),
             "--press" => a.press = Some(value("--press")?),
             "--width" => {
@@ -122,6 +129,7 @@ impl App {
                 Event::Hide => "Hide".into(),
                 Event::PrevPage => "PrevPage".into(),
                 Event::NextPage => "NextPage".into(),
+                Event::LayoutSwitched(pc) => format!("LayoutSwitched({pc})"),
             };
             println!("{text}");
             self.log.push_str(&text);
@@ -147,6 +155,16 @@ fn build_osk(args: &Args) -> Osk {
     kb.set_english(args.english);
     kb.set_state(args.composing, args.converting);
     kb.set_undo_available(true);
+    kb.set_pc(args.pc);
+    // Taps 100 ms apart, so two taps of Ctrl lock it.
+    for (i, label) in args.taps.iter().enumerate() {
+        kb.layout(width, kb.preferred_height());
+        if let Some((x, y)) = find(&kb, |k| k.label == label) {
+            let t = 1_000 + i as u64 * 100;
+            kb.pointer_down(0, x, y, t);
+            kb.pointer_up(0, t + 10);
+        }
+    }
     let path: &[Code] = match args.page.as_deref() {
         Some("symbols") => &[Code::Symbols],
         Some("more") => &[Code::Symbols, Code::MoreSymbols],

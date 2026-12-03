@@ -2,14 +2,31 @@
 
 pub const SPACE: u32 = 0x0020;
 pub const BACKSPACE: u32 = 0xff08;
+pub const TAB: u32 = 0xff09;
 pub const RETURN: u32 = 0xff0d;
+pub const ESCAPE: u32 = 0xff1b;
+pub const HOME: u32 = 0xff50;
 pub const LEFT: u32 = 0xff51;
+pub const UP: u32 = 0xff52;
 pub const RIGHT: u32 = 0xff53;
+pub const DOWN: u32 = 0xff54;
+pub const PAGE_UP: u32 = 0xff55;
+pub const PAGE_DOWN: u32 = 0xff56;
+pub const END: u32 = 0xff57;
+pub const DELETE: u32 = 0xffff;
+/// F1; F2 to F12 follow it.
+pub const F1: u32 = 0xffbe;
 /// Toggles the input method on Japanese keyboards (Sweet IME and Mozc).
 pub const ZENKAKU_HANKAKU: u32 = 0xff2a;
 
 /// `ShiftMask` in the X / Fcitx5 key state.
 pub const SHIFT_MASK: u32 = 1 << 0;
+/// `ControlMask`.
+pub const CONTROL_MASK: u32 = 1 << 2;
+/// `Mod1Mask` (Alt).
+pub const MOD1_MASK: u32 = 1 << 3;
+/// `Mod4Mask` (Super).
+pub const MOD4_MASK: u32 = 1 << 6;
 
 /// The keysym that types `c`: Latin-1 characters are their own keysym,
 /// everything else uses the Unicode keysym range.

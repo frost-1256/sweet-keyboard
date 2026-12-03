@@ -34,7 +34,7 @@ use smithay_client_toolkit::{
 };
 use sweet_keyboard_fcitx::guess::Guess;
 use sweet_keyboard_fcitx::{Client, Command, Learned, Notification};
-use sweet_keyboard_layout::{Keyboard, Output};
+use sweet_keyboard_layout::{Keyboard, Output, keysym};
 use sweet_keyboard_view::soft::{SoftRenderer, Target, render_osk};
 use sweet_keyboard_view::{Candidates, Event, Osk, Theme, fonts};
 
@@ -281,7 +281,11 @@ impl App {
             self.dirty = true;
             let cmd = match e {
                 Event::Output(Output::Key { keysym, state }) => {
-                    self.guess.key(keysym);
+                    // Shortcuts (Ctrl+C, Alt+Tab) do not type into the reading.
+                    let shortcut = keysym::CONTROL_MASK | keysym::MOD1_MASK | keysym::MOD4_MASK;
+                    if state & shortcut == 0 {
+                        self.guess.key(keysym);
+                    }
                     Command::Key { keysym, state }
                 }
                 Event::Output(Output::HalfSpace) => Command::HalfSpace,
@@ -296,6 +300,8 @@ impl App {
                 Event::Undo => Command::Undo,
                 Event::PrevPage => Command::PrevPage,
                 Event::NextPage => Command::NextPage,
+                // The surface follows the new height on the next draw.
+                Event::LayoutSwitched(_) => continue,
                 Event::Hide => {
                     self.hide();
                     Command::Hide

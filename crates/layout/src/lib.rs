@@ -2,11 +2,14 @@
 //! handling and the keys sent to Fcitx5. It knows nothing about drawing or
 //! windows, so it is tested on any platform.
 //!
-//! Layouts, sizes and touch behavior follow the Android keyboard of Sweet
-//! IME (`android/app/src/io/github/sweetime/KeyboardView.java`). Geometry is
-//! in density-independent pixels (dp); the view scales it.
+//! There are two layouts: the phone layout, whose pages, sizes and touch
+//! behavior follow the Android keyboard of Sweet IME
+//! (`android/app/src/io/github/sweetime/KeyboardView.java`), and the PC
+//! layout ([`pc`]) with Esc, Tab, Ctrl, Alt, Super, Fn and arrows.
+//! Geometry is in density-independent pixels (dp); the view scales it.
 
 pub mod keysym;
+pub mod pc;
 
 /// A rectangle in dp.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -42,13 +45,65 @@ impl Rect {
     }
 }
 
+/// Ctrl, Alt and Super on the PC layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Modifier {
+    Ctrl = 0,
+    Alt = 1,
+    Super = 2,
+}
+
+impl Modifier {
+    const ALL: [Modifier; 3] = [Modifier::Ctrl, Modifier::Alt, Modifier::Super];
+
+    fn mask(self) -> u32 {
+        match self {
+            Modifier::Ctrl => keysym::CONTROL_MASK,
+            Modifier::Alt => keysym::MOD1_MASK,
+            Modifier::Super => keysym::MOD4_MASK,
+        }
+    }
+}
+
+/// A sticky key: one tap holds it for the next key, a double tap locks it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Latch {
+    #[default]
+    Off,
+    Once,
+    Locked,
+}
+
+impl Latch {
+    /// The state after a tap at `now`; `last` is the previous tap.
+    fn tap(self, last: Option<u64>, now: u64) -> Latch {
+        match self {
+            Latch::Off => Latch::Once,
+            Latch::Once if last.is_some_and(|t| now.saturating_sub(t) < DOUBLE_TAP_MS) => {
+                Latch::Locked
+            }
+            Latch::Once | Latch::Locked => Latch::Off,
+        }
+    }
+
+    pub fn on(self) -> bool {
+        self != Latch::Off
+    }
+}
+
 /// What a key does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Code {
-    /// A letter or punctuation of the letters page; Shift applies to letters.
+    /// A letter, digit or punctuation; Shift applies (letters on the phone
+    /// layout, everything on the PC layout).
     Char(char),
     /// A character of the symbol and number pages, typed as it is.
     Symbol(char),
+    /// A key sent as this keysym (Esc, Tab, Delete, ↑, ↓).
+    Special(u32),
+    Modifier(Modifier),
+    /// Turns the digits into F1 to F12 and the arrows into Home, End, PgUp and PgDn.
+    Fn,
     Shift,
     Backspace,
     Enter,
@@ -95,7 +150,7 @@ impl Key {
         self
     }
 
-    /// Shift, Backspace, the page keys and Enter, besides keys marked so.
+    /// Shift, Backspace, the page keys, Enter and the PC keys, besides keys marked so.
     pub fn is_function(&self) -> bool {
         self.func
             || matches!(
@@ -106,6 +161,8 @@ impl Key {
                     | Code::MoreSymbols
                     | Code::Letters
                     | Code::Enter
+                    | Code::Modifier(_)
+                    | Code::Fn
             )
     }
 
@@ -118,9 +175,15 @@ impl Key {
         matches!(self.code, Code::Char(_) | Code::Symbol(_))
     }
 
-    /// Backspace and the arrows act on press and repeat while held.
+    /// Backspace, Delete and the arrows act on press and repeat while held.
     pub fn repeats(&self) -> bool {
-        matches!(self.code, Code::Backspace | Code::Left | Code::Right)
+        matches!(
+            self.code,
+            Code::Backspace
+                | Code::Left
+                | Code::Right
+                | Code::Special(keysym::UP | keysym::DOWN | keysym::DELETE)
+        )
     }
 }
 
@@ -130,6 +193,8 @@ pub enum Page {
     Symbols,
     MoreSymbols,
     Numpad,
+    /// The PC layout.
+    Pc,
 }
 
 /// Keyboard settings.
@@ -163,6 +228,8 @@ pub enum Icon {
     Return,
     Left,
     Right,
+    Up,
+    Down,
     Globe,
     Undo,
 }
@@ -195,7 +262,7 @@ impl Output {
 
 /// A long press types the hint after this long.
 pub const LONG_PRESS_MS: u64 = 350;
-/// Two Shift taps within this long turn on Caps Lock.
+/// Two taps of Shift (or Ctrl, Alt, Super, Fn) within this long lock it.
 pub const DOUBLE_TAP_MS: u64 = 350;
 /// The first repeat of a held key comes after this long.
 pub const REPEAT_DELAY_MS: u64 = 400;
@@ -222,10 +289,16 @@ pub struct Keyboard {
     rows: Vec<Vec<Key>>,
     options: Options,
     page: Page,
+    /// The PC layout is in use (the home page is [`Page::Pc`]).
+    pc: bool,
     english: bool,
     shift: bool,
     caps_lock: bool,
     last_shift_tap: Option<u64>,
+    mods: [Latch; 3],
+    last_mod_tap: [Option<u64>; 3],
+    fn_key: Latch,
+    last_fn_tap: Option<u64>,
     composing: bool,
     converting: bool,
     undo_available: bool,
@@ -247,10 +320,15 @@ impl Keyboard {
             rows: Vec::new(),
             options,
             page: Page::Letters,
+            pc: false,
             english: false,
             shift: false,
             caps_lock: false,
             last_shift_tap: None,
+            mods: [Latch::Off; 3],
+            last_mod_tap: [None; 3],
+            fn_key: Latch::Off,
+            last_fn_tap: None,
             composing: false,
             converting: false,
             undo_available: false,
@@ -287,14 +365,46 @@ impl Keyboard {
         self.undo_available
     }
 
+    /// The PC layout is in use.
+    pub fn pc(&self) -> bool {
+        self.pc
+    }
+
     /// Shift or Caps Lock is on.
     pub fn upper(&self) -> bool {
         self.shift || self.caps_lock
     }
 
+    pub fn modifier(&self, m: Modifier) -> Latch {
+        self.mods[m as usize]
+    }
+
+    pub fn fn_key(&self) -> Latch {
+        self.fn_key
+    }
+
+    /// `k` is a sticky key locked by a double tap (drawn with a mark).
+    pub fn is_locked(&self, k: &Key) -> bool {
+        match k.code {
+            Code::Modifier(m) => self.modifier(m) == Latch::Locked,
+            Code::Fn => self.fn_key == Latch::Locked,
+            _ => false,
+        }
+    }
+
     pub fn set_options(&mut self, options: Options) {
         if self.options != options {
             self.options = options;
+            self.build();
+        }
+    }
+
+    /// Switches between the phone and the PC layout.
+    pub fn set_pc(&mut self, pc: bool) {
+        if self.pc != pc {
+            self.pc = pc;
+            self.release_modifiers();
+            self.page = self.home_page();
             self.build();
         }
     }
@@ -327,12 +437,16 @@ impl Keyboard {
         }
     }
 
-    /// Back to the letters page.
+    /// Back to the letters (or the PC) page.
     pub fn show_letters(&mut self) {
-        if self.page != Page::Letters {
-            self.page = Page::Letters;
+        if self.page != self.home_page() {
+            self.page = self.home_page();
             self.build();
         }
+    }
+
+    fn home_page(&self) -> Page {
+        if self.pc { Page::Pc } else { Page::Letters }
     }
 
     /// The height the keyboard wants in dp.
@@ -347,6 +461,7 @@ impl Keyboard {
         let mut rows = Vec::new();
         let mut bottom = Vec::new();
         match self.page {
+            Page::Pc => rows = pc::rows(),
             Page::Letters => {
                 if self.options.number_row {
                     rows.push(char_row("1234567890"));
@@ -456,7 +571,9 @@ impl Keyboard {
                 bottom.push(Key::new("⏎", Code::Enter, 1.5));
             }
         }
-        rows.push(bottom);
+        if !bottom.is_empty() {
+            rows.push(bottom);
+        }
         self.rows = rows;
         if self.size.0 > 0.0 {
             self.layout(self.size.0, self.size.1);
@@ -526,6 +643,23 @@ impl Keyboard {
     /// The label or icon of `k` now.
     pub fn face(&self, k: &Key) -> Face {
         let text = |s: &str| Face::Text(s.to_owned());
+        if self.page == Page::Pc {
+            if self.fn_key.on()
+                && let Some((label, _)) = pc::with_fn(k.code)
+            {
+                return Face::Text(label);
+            }
+            match k.code {
+                Code::Char(c) if self.upper() => {
+                    let s = pc::shifted(c).unwrap_or(c.to_ascii_uppercase());
+                    return Face::Text(s.to_string());
+                }
+                Code::Char(_) => return text(k.label),
+                Code::Special(keysym::UP) => return Face::Icon(Icon::Up),
+                Code::Special(keysym::DOWN) => return Face::Icon(Icon::Down),
+                _ => {}
+            }
+        }
         match k.code {
             Code::Mode if self.question_key() => text("？"),
             Code::Mode => Face::Icon(Icon::Globe),
@@ -557,9 +691,15 @@ impl Keyboard {
         }
     }
 
-    /// Drawn in the accent color: Enter, and Shift while on.
+    /// Drawn in the accent color: Enter, and Shift, Ctrl, Alt, Super and Fn while on.
     pub fn is_on(&self, k: &Key) -> bool {
-        k.code == Code::Enter || (k.code == Code::Shift && self.upper())
+        match k.code {
+            Code::Enter => true,
+            Code::Shift => self.upper(),
+            Code::Modifier(m) => self.modifier(m).on(),
+            Code::Fn => self.fn_key.on(),
+            _ => false,
+        }
     }
 
     /// Drawn as a pill: Enter and the page keys.
@@ -664,21 +804,34 @@ impl Keyboard {
     /// Runs the long press and key repeat that are due at `now` ms.
     pub fn tick(&mut self, now: u64) -> Vec<Output> {
         let mut out = Vec::new();
-        let Some(press) = self.press.as_mut() else {
+        let Some(press) = self.press.as_ref() else {
             return out;
         };
         let key = self.rows[press.key.0][press.key.1].clone();
         if press.long_press_at.is_some_and(|t| t <= now) {
-            press.long_press_at = None;
-            press.long_pressed = true;
+            if let Some(p) = self.press.as_mut() {
+                p.long_press_at = None;
+                p.long_pressed = true;
+            }
             if let Some(h) = key.hint {
                 // Digits join the reading (1じ converts to 1時).
-                out.push(Output::key(keysym::from_char(h)));
+                out.push(Output::Key {
+                    keysym: keysym::from_char(h),
+                    state: self.modifier_mask(),
+                });
+                self.release_one_shots();
             }
         }
-        if let Some(t) = press.repeat_at.filter(|&t| t <= now) {
+        if let Some(t) = self
+            .press
+            .as_ref()
+            .and_then(|p| p.repeat_at)
+            .filter(|&t| t <= now)
+        {
             let interval = if key.code == Code::Backspace { 50 } else { 70 };
-            press.repeat_at = Some(t.max(now.saturating_sub(interval)) + interval);
+            if let Some(p) = self.press.as_mut() {
+                p.repeat_at = Some(t.max(now.saturating_sub(interval)) + interval);
+            }
             self.fire(&key, now, &mut out);
         }
         out
@@ -694,7 +847,55 @@ impl Keyboard {
         }
     }
 
+    // ---- Modifiers ---------------------------------------------------
+
+    /// Ctrl, Alt and Super as key state bits.
+    fn modifier_mask(&self) -> u32 {
+        Modifier::ALL
+            .iter()
+            .filter(|&&m| self.modifier(m).on())
+            .fold(0, |mask, m| mask | m.mask())
+    }
+
+    /// Ctrl, Alt, Super and Fn held for one key let go after it.
+    fn release_one_shots(&mut self) {
+        for m in &mut self.mods {
+            if *m == Latch::Once {
+                *m = Latch::Off;
+            }
+        }
+        if self.fn_key == Latch::Once {
+            self.fn_key = Latch::Off;
+        }
+    }
+
+    fn release_modifiers(&mut self) {
+        self.mods = [Latch::Off; 3];
+        self.fn_key = Latch::Off;
+        self.shift = false;
+        self.caps_lock = false;
+    }
+
+    /// Sends `keysym` with the held modifiers, and Shift on the PC layout.
+    fn send(&mut self, keysym: u32, out: &mut Vec<Output>) {
+        let mut state = self.modifier_mask();
+        if self.page == Page::Pc && self.upper() {
+            state |= keysym::SHIFT_MASK;
+            if !self.caps_lock {
+                self.shift = false;
+            }
+        }
+        out.push(Output::Key { keysym, state });
+        self.release_one_shots();
+    }
+
     fn fire(&mut self, k: &Key, now: u64, out: &mut Vec<Output>) {
+        if self.fn_key.on()
+            && let Some((_, ks)) = pc::with_fn(k.code)
+        {
+            self.send(ks, out);
+            return;
+        }
         match k.code {
             Code::Shift => {
                 if self.caps_lock {
@@ -712,12 +913,21 @@ impl Keyboard {
                 }
                 self.last_shift_tap = Some(now);
             }
+            Code::Modifier(m) => {
+                let i = m as usize;
+                self.mods[i] = self.mods[i].tap(self.last_mod_tap[i], now);
+                self.last_mod_tap[i] = Some(now);
+            }
+            Code::Fn => {
+                self.fn_key = self.fn_key.tap(self.last_fn_tap, now);
+                self.last_fn_tap = Some(now);
+            }
             Code::Mode => {
                 if self.question_key() {
                     out.push(Output::key(keysym::from_char('?')));
                     return;
                 }
-                self.page = Page::Letters;
+                self.page = self.home_page();
                 // Optimistic: the frontend corrects it from the engine's state.
                 self.english = !self.english;
                 self.shift = false;
@@ -738,7 +948,7 @@ impl Keyboard {
                 self.build();
             }
             Code::Letters => {
-                self.page = Page::Letters;
+                self.page = self.home_page();
                 self.build();
             }
             Code::Numpad => {
@@ -746,16 +956,25 @@ impl Keyboard {
                 self.build();
             }
             Code::Symbol(c) => out.push(Output::key(keysym::from_char(c))),
+            Code::Special(ks) => self.send(ks, out),
             // Japanese only: English Shift may come from automatic capitals.
-            Code::Space if self.shift && !self.english => {
+            Code::Space if self.shift && !self.english && self.modifier_mask() == 0 => {
                 self.shift = false;
                 out.push(Output::HalfSpace);
             }
-            Code::Space => out.push(Output::key(keysym::SPACE)),
-            Code::Backspace => out.push(Output::key(keysym::BACKSPACE)),
-            Code::Enter => out.push(Output::key(keysym::RETURN)),
-            Code::Left => out.push(Output::key(keysym::LEFT)),
-            Code::Right => out.push(Output::key(keysym::RIGHT)),
+            Code::Space => self.send(keysym::SPACE, out),
+            Code::Backspace => self.send(keysym::BACKSPACE, out),
+            Code::Enter => self.send(keysym::RETURN, out),
+            Code::Left => self.send(keysym::LEFT, out),
+            Code::Right => self.send(keysym::RIGHT, out),
+            Code::Char(c) if self.page == Page::Pc => {
+                let c = if self.upper() {
+                    pc::shifted(c).unwrap_or(c.to_ascii_uppercase())
+                } else {
+                    c
+                };
+                self.send(keysym::from_char(c), out);
+            }
             Code::Char(c) if k.is_letter() && self.upper() => {
                 // Shift rides on the letter: Sweet IME starts an English
                 // word, and a lone Shift press is never sent.
